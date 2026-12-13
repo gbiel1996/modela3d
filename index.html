@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Modela3D — modelagem 3D simples para impressão</title>
+  <meta name="description" content="Modelagem 3D simples para impressoras 3D: chaveiros, logos com alto relevo, faceado e relevo negativo. Exporta STL e 3MF multicor.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 29 9.5v13L16 30 3 22.5v-13z' fill='%23f26b1d'/%3E%3Cpath d='M16 2v28M3 9.5l13 7.5 13-7.5' stroke='%23fff' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+      "manifold-3d": "https://cdn.jsdelivr.net/npm/manifold-3d@3.5.5/manifold.js",
+      "opentype": "https://cdn.jsdelivr.net/npm/opentype.js@1.3.4/dist/opentype.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand" title="Modela3D">
+        <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M16 2 29 9.5v13L16 30 3 22.5v-13z" fill="#f26b1d"/><path d="M16 2v28M3 9.5l13 7.5 13-7.5" stroke="#fff" stroke-width="2" fill="none"/></svg>
+        <span>Modela<b>3D</b></span>
+      </div>
+      <input id="project-name" class="project-name" type="text" aria-label="Nome do projeto" title="Nome do projeto (usado nos arquivos exportados)">
+      <nav class="tb-group" aria-label="Arquivo">
+        <button class="tb-btn" data-act="new" data-icon="file" title="Novo projeto">Novo</button>
+        <button class="tb-btn" data-act="open" data-icon="open" title="Abrir projeto (Ctrl+O)">Abrir</button>
+        <button class="tb-btn" data-act="save" data-icon="save" title="Salvar projeto (Ctrl+S)">Salvar</button>
+        <button class="tb-btn" data-act="import" data-icon="upload" title="Importar SVG, imagem, STL ou fonte">Importar</button>
+      </nav>
+      <nav class="tb-group" aria-label="Histórico">
+        <button class="tb-btn icon-only" data-act="undo" data-icon="undo" title="Desfazer (Ctrl+Z)" aria-label="Desfazer"></button>
+        <button class="tb-btn icon-only" data-act="redo" data-icon="redo" title="Refazer (Ctrl+Y)" aria-label="Refazer"></button>
+      </nav>
+      <div class="tb-spacer"></div>
+      <button class="tb-btn join-btn" data-act="join" data-icon="join" title="Unir peças: alto relevo, faceado, relevo negativo… (U)">Unir peças</button>
+      <button class="tb-btn export-btn" data-act="export" data-icon="download" title="Exportar para o fatiador">Exportar</button>
+      <button class="tb-btn icon-only" data-act="help" data-icon="help" title="Como usar" aria-label="Como usar"></button>
+    </header>
+
+    <aside class="left" id="palette" aria-label="Adicionar formas"></aside>
+
+    <main class="stage" id="stage">
+      <div id="canvas-host"></div>
+      <div class="stage-tools" role="toolbar" aria-label="Ferramenta">
+        <button data-mode="translate" data-icon="move" title="Mover (M)">Mover</button>
+        <button data-mode="rotate" data-icon="rotate" title="Girar (G)">Girar</button>
+        <button data-mode="scale" data-icon="scale" title="Esticar / escala (E)">Escala</button>
+        <span class="sep"></span>
+        <button id="snap-btn" data-icon="magnet" title="Encaixe: move de 1 em 1 mm e gira de 15 em 15 graus">Encaixe</button>
+      </div>
+      <div class="view-tools" role="toolbar" aria-label="Vista">
+        <button data-view="iso" title="Vista 3D">3D</button>
+        <button data-view="top" title="Vista de cima">Topo</button>
+        <button data-view="front" title="Vista de frente">Frente</button>
+        <button data-view="right" title="Vista do lado">Lado</button>
+        <button data-view="bottom" title="Vista de baixo">Baixo</button>
+        <button data-act="frame" data-icon="frame" title="Enquadrar (F)" aria-label="Enquadrar"></button>
+      </div>
+      <div class="empty-hint" id="empty-hint">
+        <h2>Vamos modelar!</h2>
+        <p><b>Desenhe</b> sua peça, escolha um <b>chaveiro pronto</b> ou uma <b>forma</b> à esquerda,<br>ou arraste para cá um logo (SVG, PNG) ou arquivo STL.</p>
+      </div>
+      <div class="statusbar">
+        <span id="status-text"></span>
+        <span class="hint">Arraste: girar vista · Botão direito: mover vista · Rodinha: zoom · Shift+clique: várias peças</span>
+      </div>
+    </main>
+
+    <aside class="right" aria-label="Propriedades">
+      <div id="props"></div>
+      <div id="partlist"></div>
+      <div id="joinpanel" hidden></div>
+    </aside>
+  </div>
+
+  <div id="toasts" aria-live="polite"></div>
+  <div id="drop-overlay" hidden><div>Solte o arquivo para importar<br><small>SVG, PNG/JPG, STL, projeto .modela3d ou fonte .ttf/.otf</small></div></div>
+  <div id="loading">
+    <div class="spinner" aria-hidden="true"></div>
+    <p>Carregando o Modela3D…</p>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
