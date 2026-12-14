@@ -2,7 +2,7 @@
 import { el, icon, fmt, numField } from './dom.js';
 import { SHAPES, fontList } from './shapes.js';
 import { FILAMENT_COLORS } from './doc.js';
-import { partSize, worldBounds, triangleCount } from './kernel.js';
+import { partSize, worldBounds, triangleCount, meshVolume } from './kernel.js';
 import { prefs } from './store.js';
 
 export const BEDS = [
@@ -45,6 +45,18 @@ export function buildPalette(app, host) {
       )
     ),
     el('div', { class: 'pal-section' },
+      el('h3', {}, 'Furos, roscas e fixadores'),
+      el('div', { class: 'tiles' },
+        tile('holeWizard', 'Furo…', 'Assistente de furo: furo simples, escareado, rebaixado, roscado, para inserto, porca, ímã… (H)', () => app.openHoles()),
+        tile('bolt', 'Parafuso', 'Parafuso com rosca de verdade: sextavado, Allen, escareado, recartilhado…', () => app.addShape('bolt', {}, { noTarget: true })),
+        tile('nut', 'Porca', 'Porca: sextavada, quadrada, flangeada, cega, borboleta, recartilhada, castelo…', () => app.addShape('nut', {}, { noTarget: true })),
+        tile('washer', 'Arruela', 'Arruela lisa, larga ou espaçador', () => app.addShape('washer', {}, { noTarget: true })),
+        tile('threadRod', 'Barra roscada', 'Barra roscada: métrica, polegada, gás (BSP), trapezoidal, redonda, quadrada…', () => app.addShape('thread', {}, { noTarget: true, name: 'Barra roscada' })),
+        tile('sleeve', 'Luva roscada', 'Luva / bucha com rosca por dentro', () => app.addShape('thread', { form: 'sleeve' }, { noTarget: true, name: 'Luva roscada' })),
+        tile('jar', 'Pote c/ tampa', 'Pote com tampa de rosca (as duas peças)', () => app.addTemplate('jar'))
+      )
+    ),
+    el('div', { class: 'pal-section' },
       el('h3', {}, 'Formas'),
       el('div', { class: 'tiles' },
         ...['box', 'cylinder', 'cone', 'sphere', 'ring', 'torus', 'heart', 'star', 'polygon'].map((k) =>
@@ -73,6 +85,21 @@ export function buildPalette(app, host) {
 // ---------------------------------------------------------------------------
 const KIND_LABEL = Object.fromEntries(Object.entries(SHAPES).map(([k, v]) => [k, v.label]));
 KIND_LABEL.mesh = 'Malha';
+
+function kindLabel(part) {
+  const def = SHAPES[part.kind];
+  if (def?.chip && part.params) return def.chip(part.params);
+  return KIND_LABEL[part.kind] || 'Peça';
+}
+
+/** Densidade dos filamentos mais comuns (g/cm³). */
+const DENSITY = [['PLA', 1.24], ['PETG', 1.27], ['ABS', 1.04]];
+
+function selectOptions(opts) {
+  return opts.map((o) => (Array.isArray(o)
+    ? el('option', { value: o[0] }, o[1])
+    : el('optgroup', { label: o.group }, ...o.options.map(([v, l]) => el('option', { value: v }, l)))));
+}
 
 const AXES = ['X', 'Y', 'Z'];
 
@@ -160,7 +187,7 @@ export class PropsPanel {
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); });
 
     this.host.append(
-      el('div', { class: 'prop-head' }, name, el('span', { class: 'chip' }, KIND_LABEL[part.kind] || 'Peça')),
+      el('div', { class: 'prop-head' }, name, el('span', { class: 'chip' }, kindLabel(part))),
       this.section('Cor', this.colorRow([part]))
     );
 
@@ -172,9 +199,10 @@ export class PropsPanel {
         rows.push(el('button', { class: 'btn primary block', title: 'Abrir o desenho desta peça (ou dê dois cliques na peça)', onclick: () => app.editSketch(part) }, icon('pen'), 'Editar desenho'));
       }
       for (const f of def.fields) {
-        if (f.showIf && !f.showIf(part.params)) continue;
+        if (f.showIf && !f.showIf({ ...def.defaults, ...part.params })) continue;
         rows.push(this.paramRow(part, f));
       }
+      if (def.info) rows.push(el('p', { class: 'muted small param-info' }, def.info({ ...def.defaults, ...part.params })));
       const title = part.kind === 'text' ? 'Texto' : part.kind === 'sketch' ? 'Peça desenhada' : 'Ajustes da forma';
       if (rows.length) this.host.append(this.section(title, ...rows));
     }
@@ -191,19 +219,27 @@ export class PropsPanel {
       },
     }, icon(this.lock ? 'lock' : 'unlock'));
     const sizeLabels = ['Largura', 'Profund.', 'Altura'];
+    const fixed = !!def?.noScale;
+    const sizeField = (i) => {
+      const w = numField({ key: 'size' + i, value: partSize(part)[i], min: 0.01, step: 1, onCommit: (v) => app.setSize(part, i, v, this.lock) });
+      if (fixed) {
+        w.input.readOnly = true;
+        w.input.title = 'Esta peça tem medidas padronizadas: mude em "Ajustes da forma".';
+      }
+      return w;
+    };
     this.host.append(
       el('section', { class: 'prop-section' },
-        el('h3', {}, 'Medidas (mm)', lockBtn),
+        el('h3', {}, 'Medidas (mm)', fixed ? null : lockBtn),
         el('div', { class: 'grid3' },
           ...[0, 1, 2].map((i) =>
             el('label', { class: 'field' },
               el('span', {}, sizeLabels[i] + ' ', el('em', { class: 'ax ax' + i }, AXES[i])),
-              this.addField('size' + i, () => partSize(part)[i],
-                numField({ key: 'size' + i, value: partSize(part)[i], min: 0.01, step: 1, onCommit: (v) => app.setSize(part, i, v, this.lock) })
-              )
+              this.addField('size' + i, () => partSize(part)[i], sizeField(i))
             )
           )
-        )
+        ),
+        fixed ? el('p', { class: 'muted small' }, 'Medidas padronizadas (a rosca não pode ser esticada). Mude a medida e o comprimento em "Ajustes da forma".') : null
       )
     );
 
@@ -240,18 +276,43 @@ export class PropsPanel {
     );
 
     this.host.append(this.actions([part]));
+    this.host.append(this.massSection([part]));
 
     if (part.kind === 'mesh') {
       this.host.append(el('p', { class: 'muted small' }, `Malha com ${triangleCount(part.mesh).toLocaleString('pt-BR')} triângulos.`));
     }
   }
 
+  /** Volume e peso aproximado (como "Propriedades de massa" dos programas de CAD). */
+  massSection(parts) {
+    let vol = 0;
+    for (const p of parts) vol += meshVolume(p.mesh) * Math.abs(p.scale[0] * p.scale[1] * p.scale[2]);
+    const cm3 = vol / 1000;
+    let mat = prefs.get('material', 'PLA');
+    const line = el('p', { class: 'mass-line' });
+    const update = () => {
+      const dens = (DENSITY.find((d) => d[0] === mat) || DENSITY[0])[1];
+      line.textContent = `${fmt(cm3, cm3 < 10 ? 2 : 1)} cm³ · maciça ≈ ${fmt(cm3 * dens, cm3 * dens < 10 ? 1 : 0)} g de ${mat}`;
+    };
+    const sel = el('select', { class: 'mass-mat', 'aria-label': 'Material' }, ...DENSITY.map(([m]) => el('option', { value: m }, m)));
+    sel.value = mat;
+    sel.addEventListener('change', () => { mat = sel.value; prefs.set('material', mat); update(); });
+    update();
+    return this.section('Volume e peso',
+      el('div', { class: 'mass-row' }, line, sel),
+      el('p', { class: 'muted small' }, 'Peso da peça 100% cheia. Com preenchimento de 15–20%, o fatiador mostra um peso menor.')
+    );
+  }
+
   paramRow(part, f) {
     const app = this.app;
-    const v = part.params[f.k];
-    const label = el('span', {}, f.label);
+    const def = SHAPES[part.kind];
+    const full = { ...def?.defaults, ...part.params };
+    const v = f.get ? f.get(full) : part.params[f.k] ?? def?.defaults?.[f.k];
+    const label = el('span', {}, typeof f.label === 'function' ? f.label(full) : f.label);
     if (f.type === 'select') {
-      const s = el('select', { dataset: { key: 'param.' + f.k } }, ...f.options.map(([val, lab]) => el('option', { value: val }, lab)));
+      const opts = typeof f.options === 'function' ? f.options(full) : f.options;
+      const s = el('select', { dataset: { key: 'param.' + f.k } }, ...selectOptions(opts));
       s.value = v;
       s.addEventListener('change', () => app.updateParams(part, { [f.k]: s.value }));
       return el('label', { class: 'field wide' }, label, s);
@@ -305,7 +366,9 @@ export class PropsPanel {
         b('rotate', 'Girar 90°', 'Girar 90° no eixo Z', () => app.rotate90(parts)),
         b('mirror', 'Espelhar', 'Espelhar na horizontal (X)', () => app.mirror(parts, 0)),
         b('copy', 'Duplicar', 'Duplicar (Ctrl+D)', () => app.duplicate(parts)),
-        b('repeat', 'Repetir', 'Fazer várias cópias lado a lado (para encher a mesa)', () => app.repeat(parts)),
+        b('repeat', 'Repetir', 'Fazer várias cópias: em linhas e colunas ou em círculo', () => app.repeat(parts)),
+        b('holeWizard', 'Furos', 'Assistente de furo: simples, escareado, rebaixado, roscado, inserto, porca, ímã… (H)', () => app.openHoles()),
+        b('cut', 'Cortar', 'Cortar a peça com um plano (em duas partes, ou tirar um pedaço)', () => app.splitPart(parts[0])),
         b('outline', 'Base contorno', 'Criar uma base que contorna a peça (como chaveiro de nome)', () => app.outlineBase(parts)),
         b('trash', 'Excluir', 'Excluir (Delete)', () => app.remove(parts), 'danger')
       )
@@ -328,10 +391,11 @@ export class PropsPanel {
           el('button', { class: 'act', title: 'Levar o conjunto para o centro da mesa', onclick: () => app.centerOnBed(parts) }, icon('center'), el('span', {}, 'Centralizar')),
           el('button', { class: 'act', title: 'Criar uma base que contorna as peças', onclick: () => app.outlineBase(parts) }, icon('outline'), el('span', {}, 'Base contorno')),
           el('button', { class: 'act', title: 'Duplicar (Ctrl+D)', onclick: () => app.duplicate(parts) }, icon('copy'), el('span', {}, 'Duplicar')),
-          el('button', { class: 'act', title: 'Fazer várias cópias do conjunto lado a lado (para encher a mesa)', onclick: () => app.repeat(parts) }, icon('repeat'), el('span', {}, 'Repetir')),
+          el('button', { class: 'act', title: 'Fazer várias cópias do conjunto: em linhas e colunas ou em círculo', onclick: () => app.repeat(parts) }, icon('repeat'), el('span', {}, 'Repetir')),
           el('button', { class: 'act danger', title: 'Excluir (Delete)', onclick: () => app.remove(parts) }, icon('trash'), el('span', {}, 'Excluir'))
         )
-      )
+      ),
+      this.massSection(parts)
     );
   }
 }
@@ -373,7 +437,7 @@ export class PartList {
       },
         el('span', { class: 'dot', style: { background: p.color } }),
         el('span', { class: 'pname' }, p.name),
-        el('span', { class: 'pkind' }, KIND_LABEL[p.kind] || ''),
+        el('span', { class: 'pkind' }, kindLabel(p)),
         el('button', {
           class: 'icon-btn small',
           title: p.visible ? 'Esconder' : 'Mostrar',

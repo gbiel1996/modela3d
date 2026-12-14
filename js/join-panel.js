@@ -1,7 +1,7 @@
 // Painel "Unir peças": escolhe a base, o tipo de união e mostra o resultado
 // na área 3D antes de aplicar.
 import { el, icon, fmt, numField, toast } from './dom.js';
-import { JOIN_MODES, modeInfo, computeJoin, guessBase } from './join.js';
+import { JOIN_MODES, modeInfo, computeJoin, guessBase, isFastener } from './join.js';
 import { MODE_ART } from './icons.js';
 import { worldBounds, centerMesh } from './kernel.js';
 import { makePart } from './doc.js';
@@ -15,6 +15,8 @@ const DEFAULTS = {
   clip: true,
   output: 'merge',
   mirror: true,
+  fastener: 'tap', // ao furar com parafuso: 'tap' (com rosca) | 'clear' (sem rosca) | 'exact'
+  fastFit: 'normal',
 };
 
 export class JoinPanel {
@@ -163,6 +165,37 @@ export class JoinPanel {
       this.host.append(opts);
     }
 
+    const fasteners = this.tools.filter(isFastener);
+    if (o.mode === 'subtract' && fasteners.length) {
+      const hasScrew = fasteners.some((t) => t.kind !== 'nut' && t.kind !== 'washer');
+      const sec = el('section', { class: 'prop-section' },
+        el('h3', {}, 'Furo para o parafuso'),
+        el('p', { class: 'muted small' }, `${fasteners.length} peça(s) de fixação: ${fasteners.map((t) => t.name).join(', ')}.`)
+      );
+      if (hasScrew) {
+        sec.append(el('div', { class: 'field wide' },
+          el('span', {}, 'O furo leva rosca?'),
+          segmented([['tap', 'Com rosca'], ['clear', 'Sem rosca (passa)'], ['exact', 'Formato exato']], o.fastener, (v) => this.set({ fastener: v }))
+        ));
+      } else if (o.fastener === 'exact') {
+        sec.append(checkbox('Encaixe com folga (em vez do formato exato)', false, (v) => this.set({ fastener: v ? 'tap' : 'exact' })));
+      }
+      if (o.fastener !== 'exact') {
+        sec.append(el('div', { class: 'field wide' },
+          el('span', {}, 'Folga'),
+          segmented([['tight', 'Justa'], ['normal', 'Normal'], ['loose', 'Folgada']], o.fastFit, (v) => this.set({ fastFit: v }))
+        ));
+      }
+      sec.append(el('p', { class: 'muted small' },
+        o.fastener === 'exact'
+          ? 'Tira o volume exatamente como a peça é (sem folga): o parafuso impresso não vai entrar.'
+          : o.fastener === 'tap'
+            ? 'Rosca no furo com folga para a impressora, e rebaixo para a cabeça. Porcas e arruelas viram encaixe.'
+            : 'Furo liso de passagem (ISO 273) e rebaixo para a cabeça: use com porca. Porcas e arruelas viram encaixe.'
+      ));
+      this.host.append(sec);
+    }
+
     this.resultBox = el('div', { class: 'result-box', 'aria-live': 'polite' }, el('p', { class: 'muted' }, 'Calculando…'));
     this.applyBtn = el('button', { class: 'btn primary', onclick: () => this.apply(), disabled: true }, icon('check'), 'Aplicar');
     this.host.append(
@@ -190,6 +223,8 @@ export class JoinPanel {
       clip: o.clip,
       output: o.output,
       mirror: o.mirror,
+      fastener: o.fastener,
+      fastFit: o.fastFit,
     };
   }
 
@@ -225,7 +260,9 @@ export class JoinPanel {
       deboss: `Uma peça só, com o desenho gravado ${a} para dentro.`,
       through: 'Uma peça só, com o desenho recortado de lado a lado.',
       union: 'As peças viram uma só.',
-      subtract: 'A base fica com o furo no formato das outras peças.',
+      subtract: this.tools.some(isFastener) && opts.fastener !== 'exact'
+        ? `A base fica com o furo ${opts.fastener === 'tap' ? 'roscado' : 'de passagem'} para cada parafuso (e encaixe para porcas e arruelas). Os parafusos continuam no projeto.`
+        : 'A base fica com o furo no formato das outras peças.',
       intersect: 'Fica só a parte em comum entre as peças.',
     };
     this.resultBox.innerHTML = '';

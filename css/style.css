@@ -214,7 +214,7 @@ button:disabled { cursor: default; opacity: .4; }
 }
 #props { padding: 12px 14px 4px; }
 #partlist { border-top: 1px solid var(--border); padding: 12px 14px 16px; margin-top: auto; }
-#joinpanel { padding: 12px 14px 16px; }
+#joinpanel, #holepanel { padding: 12px 14px 16px; }
 
 .prop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .prop-head h2 { margin: 0; font-size: 16px; }
@@ -570,7 +570,7 @@ dialog.sketch-dlg {
   overflow: hidden;
 }
 dialog.sketch-dlg::backdrop { background: rgba(20, 26, 38, .5); }
-.sk { display: grid; grid-template-columns: 68px 1fr 310px; grid-template-rows: 56px 1fr; height: 100%; }
+.sk { display: grid; grid-template-columns: 124px 1fr 310px; grid-template-rows: 56px 1fr; height: 100%; }
 .sk-top { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 0 12px; background: var(--top); color: #fff; min-width: 0; }
 .sk-top h2 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .sk-top h2 .ico { color: var(--accent); }
@@ -578,9 +578,14 @@ dialog.sketch-dlg::backdrop { background: rgba(20, 26, 38, .5); }
 .sk-top .btn { height: 36px; }
 .sk-top .btn:not(.primary) { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .3); }
 .sk-top .btn:not(.primary):hover { background: rgba(255, 255, 255, .1); }
-.sk-tools { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 5px; overflow-y: auto; overflow-x: hidden; }
+.sk-tools { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; padding: 6px 5px 10px; overflow-y: auto; overflow-x: hidden; }
+.sk-group h4 { margin: 2px 2px 4px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.sk-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px; }
+.sk-tool kbd { font: 600 9px/1 ui-monospace, Consolas, monospace; color: #8b95a7; }
+.sk-tool.on kbd { color: var(--accent-dark); }
 .sk-tool {
-  width: 56px;
+  width: 100%;
+  min-width: 0;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -603,11 +608,11 @@ dialog.sketch-dlg::backdrop { background: rgba(20, 26, 38, .5); }
 .sk-sep { width: 38px; height: 1px; background: var(--border); margin: 4px 0; flex: none; }
 .sk-canvas { position: relative; overflow: hidden; background: #fcfdff; cursor: crosshair; }
 .sk-canvas.select { cursor: default; }
-.sk-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; user-select: none; outline: none; }
+.sk-canvas > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; user-select: none; outline: none; }
 .sk-status {
   position: absolute;
   left: 10px;
-  bottom: 8px;
+  top: 8px;
   font-size: 12px;
   color: #3b4558;
   background: rgba(255, 255, 255, .9);
@@ -674,3 +679,85 @@ polyline.sk-draft { fill: none; }
   .stage { min-height: 45vh; }
   .brand span, .project-name { display: none; }
 }
+
+/* ---------- furos, roscas e ferramentas de CAD ---------- */
+.prop-section > .field + .field, .prop-section > .field + .grid2, .prop-section > .grid2 + .field,
+.prop-section > .p + .field, .prop-section > p + .field, .prop-section > .field + .chips { margin-top: 8px; }
+.grid2.tight { gap: 8px; margin-top: 8px; }
+.param-info { margin: 8px 0 0; line-height: 1.35; }
+.hole-grid .mode-card { padding: 6px; }
+.hole-grid .mode-text b { font-size: 12px; text-align: center; }
+.type-desc { margin: 8px 0 0; line-height: 1.35; }
+.pattern-box { margin-top: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel-2); }
+.pattern-box .btn { width: 100%; margin-top: 6px; }
+.btn.small { height: 32px; padding: 0 12px; font-size: 13px; }
+.hole-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.hole-row { border: 1px solid var(--border); border-radius: 9px; padding: 6px 8px 8px; }
+.hole-row-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 12.5px; }
+.hole-row-head .icon-btn { margin-left: auto; }
+.hole-row .grid3 { gap: 6px; }
+.mass-row { display: flex; align-items: center; gap: 8px; }
+.mass-line { margin: 0; flex: 1; font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
+.mass-mat { width: auto; padding: 3px 6px; font-size: 12px; }
+.segmented.mb { margin-bottom: 12px; }
+.range-full { width: 100%; margin-top: 8px; accent-color: var(--accent); }
+dialog.modal.side { margin: auto 18px auto auto; width: min(380px, 94vw); }
+dialog.modal.side::backdrop { background: rgba(20, 26, 38, .08); }
+#canvas-host canvas.picking { cursor: crosshair; }
+.view-tools button.on { background: var(--accent-soft); color: var(--accent-dark); }
+
+/* ---------- linha de comando de CAD (prancheta) ---------- */
+.sk-cmd {
+  position: absolute; left: 10px; right: 10px; bottom: 10px;
+  background: rgba(255, 255, 255, .97); border: 1px solid var(--border-strong); border-radius: 10px;
+  box-shadow: var(--shadow); font-size: 12.5px;
+}
+.sk-cmd-log { padding: 6px 10px 2px; color: #3b4558; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; line-height: 1.45; max-height: 4.5em; overflow: hidden; }
+.sk-cmd-log:empty { display: none; }
+.sk-cmd-log .cmd { color: var(--accent-dark); font-weight: 700; }
+.sk-cmd-log .echo { color: #3b4558; }
+.sk-cmd-log .err { color: var(--danger); }
+.sk-cmd-log .muted { color: var(--muted); }
+.sk-cmd-log .result { color: var(--ok); font-weight: 600; }
+.sk-cmd-row { display: flex; align-items: center; gap: 6px; padding: 5px 6px 6px 8px; border-top: 1px solid var(--border); min-width: 0; flex-wrap: wrap; }
+.sk-cmd-ico .ico { width: 18px; height: 18px; color: var(--accent); display: block; }
+.sk-cmd-prompt { font-weight: 600; white-space: nowrap; color: #3b4558; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.sk-cmd-prompt.active { color: var(--accent-dark); }
+.sk-cmd-kw { display: flex; gap: 4px; flex-wrap: wrap; }
+.sk-kw { border: 1px solid var(--border-strong); background: #fff; border-radius: 6px; padding: 2px 7px; font-size: 11.5px; display: inline-flex; gap: 5px; align-items: center; }
+.sk-kw small { font: 600 9.5px/1 ui-monospace, Consolas, monospace; color: var(--muted); }
+.sk-kw:hover { border-color: var(--accent); }
+.sk-kw.ok { border-color: var(--accent); color: var(--accent-dark); }
+.sk-cmd-input { flex: 1; min-width: 160px; border: 1px solid transparent !important; background: var(--panel-2) !important; font-family: ui-monospace, Consolas, monospace; font-size: 13px; padding: 5px 8px !important; }
+.sk-cmd-input:focus { border-color: var(--accent) !important; background: #fff !important; }
+.sk-cmd-coord { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 11.5px; white-space: nowrap; min-width: 118px; text-align: right; }
+.sk-cmd-toggle { border: 1px solid var(--border); background: #fff; border-radius: 6px; padding: 3px 7px; font: 700 10.5px/1.2 ui-monospace, Consolas, monospace; color: var(--muted); }
+.sk-cmd-toggle.on { background: var(--accent-soft); border-color: #ffd0b3; color: var(--accent-dark); }
+.sk-shape.wire { stroke: #1d3b6e; }
+.sk-shape.wire.hole { stroke: #c62828; }
+.sk-open { fill: #fff; stroke: #d32f2f; stroke-width: 2; }
+.sk-ghost { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 3; }
+polygon.sk-ghost { fill: rgba(242, 107, 29, .06); }
+.sk-trim-ghost { fill: none; stroke: #d32f2f; stroke-width: 3.2; stroke-dasharray: 6 3; }
+.sk-rubber { stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 6 4; }
+.sk-mirror-line { stroke: #8e24aa; stroke-width: 1; stroke-dasharray: 8 4; }
+.sk-crosshair { stroke: rgba(29, 36, 51, .18); stroke-width: 1; }
+.sk-snap-label { font-size: 11px; font-weight: 600; fill: #ad1457; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.sk-marquee.crossing { fill: rgba(46, 157, 79, .08); stroke: #2e9d4f; }
+.sk-cmd-list { width: 100%; border-collapse: collapse; font-size: 12px; }
+.sk-cmd-list td { padding: 3px 4px; vertical-align: top; border-top: 1px solid var(--border); }
+.sk-cmd-list td:first-child { width: 42px; }
+.sk-cmd-list kbd { font: 600 10.5px/1.3 ui-monospace, Consolas, monospace; background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; }
+.link-btn { border: 0; background: none; padding: 0; color: #1d3b6e; font: 600 11.5px/1.3 ui-monospace, Consolas, monospace; cursor: pointer; }
+.link-btn:hover { color: var(--accent-dark); text-decoration: underline; }
+.sk-input-help { padding-left: 16px; margin: 6px 0 0; }
+.sk-input-help li + li { margin-top: 4px; }
+.sk-input-help kbd, .sk-help kbd { font: 600 10.5px/1.3 ui-monospace, Consolas, monospace; }
+
+/* ---------- app instalável ---------- */
+.install-btn { border-color: rgba(255, 255, 255, .45) !important; }
+@media (display-mode: standalone), (display-mode: window-controls-overlay) {
+  .install-btn { display: none !important; }
+}
+.version-line { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+.version-note { margin-right: auto; align-self: center; }

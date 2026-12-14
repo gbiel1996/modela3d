@@ -6,10 +6,16 @@
 //   { id, type: 'polygon', x, y, d, n, a, hole }      d = diâmetro · n = lados
 //   { id, type: 'path',    pts: [{ x, y, s }], closed, t, hole }
 //                          s = ponto suave (curva) · t = espessura da linha quando ela é aberta
+// e as linhas soltas de CAD (veja cad.js): 'seg' (reta), 'arc', 'circ' e 'pl'.
 //
-// A área final é: todas as formas "peça" juntas, menos todas as formas "furo".
-// Depois ela vira 3D dando altura (extrudar) ou girando em volta do eixo (torno).
+// Desenhos novos (cad: true) funcionam como no SolidWorks: as linhas que fecham
+// um contorno viram peça e um contorno dentro de outro vira furo. Pontas soltas
+// não contam. Formas marcadas como "furo" sempre furam. Linhas abertas da
+// polilinha viram um "fio" com espessura.
+// Desenhos antigos (sem cad) somam as formas "peça" e tiram as formas "furo".
+// Depois a área vira 3D dando altura (extrudar) ou girando em volta do eixo (torno).
 import { Manifold, CrossSection, newCS, scope } from './kernel.js';
+import { isWire, isClosedShape, wireOutline, contourRegion, snapPointsOf } from './cad.js';
 
 export const SKETCH_DEFAULTS = {
   mode: 'extrude', // 'extrude' (dar altura) | 'revolve' (girar em volta do eixo)
@@ -19,8 +25,18 @@ export const SKETCH_DEFAULTS = {
   edgeWhere: 'top', // 'top' | 'both'
   angle: 360,
   round: 0,
+  cad: true, // regras de CAD (contorno dentro de contorno = furo)
+  twist: 0, // torcer ao subir (graus)
+  taper: 100, // tamanho do topo em % da base (afunilar / abrir)
+  shell: 0, // oco: espessura da parede (0 = maciço)
+  open: 'top', // 'top' (aberto em cima) | 'closed'
   sketch: { shapes: [] },
 };
+
+/** O desenho usa torção ou afunilamento? (aí as bordas chanfradas não se aplicam) */
+export function isShaped(p) {
+  return Math.abs(Number(p.twist) || 0) > 1e-6 || Math.abs((p.taper ?? 100) - 100) > 1e-6;
+}
 
 let counter = 0;
 export function newShapeId() {
@@ -138,12 +154,15 @@ export function shapeOutline(sh) {
     }
     case 'path':
       return flattenPath(sh.pts || [], !!sh.closed);
+    case 'seg': case 'arc': case 'circ': case 'pl':
+      return wireOutline(sh);
   }
   return [];
 }
 
 /** Pontos importantes da forma (para encaixar o mouse neles). */
 export function keyPoints(sh) {
+  if (isWire(sh)) return snapPointsOf(sh).map((q) => [q[0], q[1]]);
   if (sh.type === 'path') return (sh.pts || []).map((p) => [p.x, p.y]);
   const pts = [[sh.x, sh.y]];
   if (sh.type === 'rect') {
@@ -180,6 +199,7 @@ function strokeContours(poly, width) {
 }
 
 function shapeCS(sh) {
+  if (isWire(sh)) return null;
   const o = shapeOutline(sh);
   if (sh.type === 'path' && !sh.closed) {
     if (o.length < 2) return null;
@@ -198,12 +218,23 @@ function unionCS(list) {
  * Área final do desenho (CrossSection), ou null se não houver nada fechado.
  * Use dentro de scope(). halfPlane: só o lado direito do eixo (para girar).
  */
-export function sketchRegion(shapes, round = 0, halfPlane = false) {
+export function sketchRegion(shapes, round = 0, halfPlane = false, cad = false, info = null) {
   const solids = [], holes = [];
+  const srcSolid = [], srcHole = [];
   for (const sh of shapes || []) {
+    const strokeLine = sh.type === 'path' && !sh.closed;
+    if (!strokeLine && (cad || isWire(sh))) {
+      const o = shapeOutline(sh);
+      if (o.length >= 2) (sh.hole ? srcHole : srcSolid).push({ pts: o, closed: isClosedShape(sh) });
+      continue;
+    }
     const cs = shapeCS(sh);
     if (cs && !cs.isEmpty()) (sh.hole ? holes : solids).push(cs);
   }
+  const rs = contourRegion(srcSolid, info);
+  if (rs) solids.push(rs);
+  const rh = contourRegion(srcHole, info);
+  if (rh) holes.push(rh);
   if (!solids.length) return null;
   let cs = unionCS(solids);
   if (holes.length) cs = cs.subtract(unionCS(holes));
@@ -218,7 +249,7 @@ export function sketchRegion(shapes, round = 0, halfPlane = false) {
 /** Constrói o sólido (Manifold) do desenho. Chamado dentro de scope(). */
 export function buildSketch(p) {
   const revolve = p.mode === 'revolve';
-  const cs = sketchRegion(p.sketch?.shapes, p.round, revolve);
+  const cs = sketchRegion(p.sketch?.shapes, p.round, revolve, !!p.cad);
   if (!cs) {
     throw new Error(revolve
       ? 'Para girar, o desenho precisa ficar do lado direito do eixo.'
@@ -228,6 +259,47 @@ export function buildSketch(p) {
     return cs.revolve(96, Math.max(1, Math.min(360, p.angle || 360)));
   }
   const h = Math.max(0.1, p.h);
+  const t = p.shell > 0 ? p.shell : 0;
+  if (isShaped(p)) return shapedExtrude(cs, p, h, t);
+  const solid = edgedExtrude(cs, p, h);
+  if (!t) return solid;
+  const inner = cs.offset(-t, 'Miter', 2, 16);
+  if (inner.isEmpty()) throw new Error('A parede do oco ficou mais grossa que o desenho. Diminua a espessura.');
+  const z1 = p.open === 'closed' ? h - t : h + 1;
+  if (z1 - t < 0.2) throw new Error('A parede do oco ficou mais grossa que a altura. Diminua a espessura.');
+  return solid.subtract(inner.extrude(z1 - t).translate([0, 0, t]));
+}
+
+/**
+ * Extrusão com torção e/ou afunilamento (como "extrusão com ângulo de saída" e
+ * "torcer" dos programas de CAD). A torção e a escala são em volta do centro do desenho.
+ */
+function shapedExtrude(cs, p, h, t) {
+  const twist = Number(p.twist) || 0;
+  const top = Math.max(0, p.taper ?? 100) / 100;
+  const b = cs.bounds();
+  const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2;
+  const c0 = cs.translate([-cx, -cy]);
+  const scaleAt = (z) => 1 + ((top - 1) * z) / h;
+  const piece = (c, z0, z1) => {
+    const s0 = scaleAt(z0), s1 = Math.max(0, scaleAt(z1));
+    const a0 = (twist * z0) / h, a1 = (twist * z1) / h;
+    const nDiv = Math.min(360, Math.ceil(Math.abs(a1 - a0) / 3));
+    // (a escala do topo vai como [x, y]: um número só zera o Y nesta versão do Manifold)
+    return c.scale([s0, s0]).rotate(a0).extrude(z1 - z0, nDiv, a1 - a0, [s1 / s0, s1 / s0]).translate([cx, cy, z0]);
+  };
+  const outer = piece(c0, 0, h);
+  if (!t) return outer;
+  const inner = c0.offset(-t, 'Miter', 2, 16);
+  if (inner.isEmpty()) throw new Error('A parede do oco ficou mais grossa que o desenho. Diminua a espessura.');
+  let z1 = p.open === 'closed' ? h - t : h + 1;
+  if (scaleAt(z1) <= 0.02) z1 = h;
+  if (z1 - t < 0.2) throw new Error('A parede do oco ficou mais grossa que a altura. Diminua a espessura.');
+  return outer.subtract(piece(inner, t, z1));
+}
+
+/** Dar altura com borda reta, chanfrada ou arredondada. */
+function edgedExtrude(cs, p, h) {
   if (p.edge === 'none' || !(p.edgeSize > 0)) return cs.extrude(h);
   const both = p.edgeWhere === 'both';
   const e = Math.min(p.edgeSize, both ? h / 2 - 0.01 : h - 0.01);
@@ -255,7 +327,7 @@ export function sketchCenter(p) {
   try {
     return scope(() => {
       const revolve = p.mode === 'revolve';
-      const cs = sketchRegion(p.sketch?.shapes, p.round, revolve);
+      const cs = sketchRegion(p.sketch?.shapes, p.round, revolve, !!p.cad);
       if (!cs) return [0, 0, 0];
       const b = cs.bounds();
       const cy = (b.min[1] + b.max[1]) / 2;

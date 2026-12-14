@@ -11,7 +11,48 @@
 //
 // Nos modos de relevo só importa o contorno (vista de cima) das peças aplicadas:
 // a espessura delas é ajustada automaticamente para a altura/profundidade escolhida.
-import { Manifold, scope, partManifold, fromManifold, newCS } from './kernel.js';
+import { Manifold, scope, partManifold, partMatrix, fromManifold, newCS } from './kernel.js';
+import { buildBolt, boltCutter, buildThreadPart, threadRodCutter, buildNut, buildWasher } from './threads.js';
+
+/** Peças que, ao "Furar", podem virar um furo de verdade (com folga, rosca, rebaixo). */
+export function isFastener(p) {
+  return p.params && (p.kind === 'bolt' || p.kind === 'nut' || p.kind === 'washer' || (p.kind === 'thread' && p.params.form !== 'sleeve'));
+}
+
+/**
+ * Cortador de uma peça de fixação, já no lugar dela (mundo).
+ *  - parafuso / barra: furo com rosca (mode 'tap') ou de passagem ('clear'), com rebaixo da cabeça;
+ *  - porca / arruela: encaixe (o contorno de fora, com folga), sem deixar o miolo.
+ * Use dentro de scope().
+ */
+export function fastenerCutter(part, mode, fitKey) {
+  const p = part.params;
+  const fit = fitKey || 'normal';
+  const cls = { tight: 0, normal: 1, loose: 2 }[fit] ?? 1;
+  let solid, cutter;
+  if (part.kind === 'bolt') {
+    solid = buildBolt(p);
+    cutter = boltCutter(p, { mode, fit, cls });
+  } else if (part.kind === 'thread') {
+    solid = buildThreadPart(p);
+    cutter = threadRodCutter(p, { mode, fit, cls });
+  } else {
+    solid = part.kind === 'nut' ? buildNut(p) : buildWasher(p);
+    // encaixe: o contorno de fora (casco convexo) um pouco maior
+    const hull = solid.hull();
+    const b = hull.boundingBox();
+    const c = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+    const gap = { tight: 0.12, normal: 0.2, loose: 0.35 }[fit] ?? 0.2;
+    const sx = (b.max[0] - b.min[0] + 2 * gap) / (b.max[0] - b.min[0]);
+    const sy = (b.max[1] - b.min[1] + 2 * gap) / (b.max[1] - b.min[1]);
+    const sz = (b.max[2] - b.min[2] + 2 * gap) / (b.max[2] - b.min[2]);
+    cutter = hull.translate([-c[0], -c[1], -c[2]]).scale([sx, sy, sz]).translate(c);
+  }
+  // A malha da peça foi centralizada: aplica o mesmo deslocamento ao cortador
+  const b = solid.boundingBox();
+  const center = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+  return cutter.translate([-center[0], -center[1], -center[2]]).transform(Array.from(partMatrix(part).elements));
+}
 
 export const JOIN_MODES = [
   {
@@ -186,9 +227,15 @@ export function computeJoin(base, tools, o) {
       case 'union':
         res(Manifold.union([B, ...Ts]), base);
         break;
-      case 'subtract':
-        res(B.subtract(Manifold.union(Ts)), base);
+      case 'subtract': {
+        // Parafusos, porcas e barras roscadas viram furos de verdade (a não ser no "formato exato")
+        const smart = o.fastener && o.fastener !== 'exact';
+        const cut = tools.map((t, i) => (smart && isFastener(t) ? fastenerCutter(t, o.fastener, o.fastFit) : Ts[i]));
+        res(B.subtract(Manifold.union(cut)), base);
+        // os parafusos e porcas continuam no projeto (são peças para imprimir ou conferir a montagem)
+        if (smart) tools.forEach((t, i) => { if (isFastener(t)) res(Ts[i], t, { keep: true }); });
         break;
+      }
       case 'intersect':
         res(Ts.reduce((acc, T) => acc.intersect(T), B), base);
         break;

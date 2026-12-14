@@ -21,7 +21,11 @@ export class Viewport extends EventTarget {
     this.snap = true;
     this.mode = 'translate';
 
+    this.pickHandler = null; // quando definido, um clique na área 3D vai para ele (ex.: marcar furos)
+    this.section = null; // vista em corte: { plane }
+
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.localClippingEnabled = true;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setClearColor(0x000000, 0);
     container.appendChild(renderer.domElement);
@@ -52,6 +56,10 @@ export class Viewport extends EventTarget {
     scene.add(this.previewGroup);
     this.bedGroup = new THREE.Group();
     scene.add(this.bedGroup);
+    this.markerGroup = new THREE.Group(); // marcas dos furos
+    scene.add(this.markerGroup);
+    this.helperGroup = new THREE.Group(); // plano de corte
+    scene.add(this.helperGroup);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = false;
@@ -203,12 +211,13 @@ export class Viewport extends EventTarget {
         const mat = new THREE.MeshStandardMaterial({
           roughness: 0.62, metalness: 0.04,
           polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+          clippingPlanes: this.section ? [this.section.plane] : null,
         });
         const mesh = new THREE.Mesh(g.geo, mat);
         mesh.userData.partId = part.id;
         const edges = new THREE.LineSegments(
           g.edges || new THREE.BufferGeometry(),
-          new THREE.LineBasicMaterial({ color: 0x1d2433, transparent: true, opacity: 0.22 })
+          new THREE.LineBasicMaterial({ color: 0x1d2433, transparent: true, opacity: 0.22, clippingPlanes: this.section ? [this.section.plane] : null })
         );
         mesh.add(edges);
         this.partsGroup.add(mesh);
@@ -218,6 +227,7 @@ export class Viewport extends EventTarget {
       if (o.md !== part.mesh) {
         o.mesh.geometry = g.geo;
         o.edges.geometry = g.edges || new THREE.BufferGeometry();
+        if (o.cap) o.cap.geometry = g.geo;
         o.md = part.mesh;
       }
       o.part = part;
@@ -235,11 +245,175 @@ export class Viewport extends EventTarget {
         this.partsGroup.remove(o.mesh);
         o.mesh.material.dispose();
         o.edges.material.dispose();
+        o.cap?.material.dispose();
         this.objects.delete(id);
       }
     }
     this.cleanupGeometry();
+    if (this.section) this.updateSection();
     this.attachGizmo();
+    this.render();
+  }
+
+  // --- vista em corte ---------------------------------------------------------
+  /**
+   * Liga/desliga a vista em corte: um plano de frente (Y) passa pelo meio das
+   * peças selecionadas (ou de todas) e tira a metade da frente. O que foi cortado
+   * aparece pintado de laranja, para ver furos, roscas e paredes por dentro.
+   */
+  setSection(on) {
+    if (on && !this.section) this.section = { plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0) };
+    if (!on && this.section) this.section = null;
+    for (const o of this.objects.values()) {
+      const planes = this.section ? [this.section.plane] : null;
+      o.mesh.material.clippingPlanes = planes;
+      o.edges.material.clippingPlanes = planes;
+      o.mesh.material.needsUpdate = true;
+      o.edges.material.needsUpdate = true;
+      if (!this.section && o.cap) {
+        o.mesh.remove(o.cap);
+        o.cap.material.dispose();
+        o.cap = null;
+      }
+    }
+    for (const m of this.previewGroup.children) this.clipPreviewMesh(m);
+    for (const m of this.markerGroup.children) {
+      m.material.clippingPlanes = this.section ? [this.section.plane] : null;
+      m.material.needsUpdate = true;
+    }
+    if (this.section) this.updateSection();
+    this.render();
+    return !!this.section;
+  }
+
+  updateSection() {
+    const sel = this.doc.selected().filter((p) => p.visible);
+    const list = sel.length ? sel : this.doc.parts.filter((p) => p.visible);
+    let y = 0;
+    if (list.length) {
+      const b = unionBounds(list.map(worldBounds));
+      y = (b.min[1] + b.max[1]) / 2;
+    }
+    if (this.sectionAt != null) y = this.sectionAt;
+    this.section.plane.constant = -y;
+    for (const o of this.objects.values()) {
+      if (!o.cap) {
+        o.cap = new THREE.Mesh(o.mesh.geometry, new THREE.MeshBasicMaterial({
+          color: ACCENT, side: THREE.BackSide, clippingPlanes: [this.section.plane],
+        }));
+        o.mesh.add(o.cap);
+      }
+    }
+  }
+
+  clipPreviewMesh(m) {
+    const planes = this.section ? [this.section.plane] : null;
+    m.material.clippingPlanes = planes;
+    m.material.needsUpdate = true;
+    for (const c of m.children) {
+      if (c.userData.cap) continue;
+      c.material.clippingPlanes = planes;
+      c.material.needsUpdate = true;
+    }
+    const cap = m.children.find((c) => c.userData.cap);
+    if (this.section && !cap) {
+      const capMesh = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ color: ACCENT, side: THREE.BackSide, clippingPlanes: planes }));
+      capMesh.userData.cap = true;
+      m.add(capMesh);
+    } else if (!this.section && cap) {
+      m.remove(cap);
+      cap.material.dispose();
+    }
+  }
+
+  // --- clicar na superfície (assistente de furo) ---------------------------------
+  setPickHandler(fn) {
+    this.pickHandler = fn;
+    this.renderer.domElement.classList.toggle('picking', !!fn);
+  }
+
+  /** Ponto e normal (no mundo) onde o raio acerta a peça. Funciona mesmo com a peça escondida. */
+  hitPart(partId, ray) {
+    const o = this.objects.get(partId);
+    if (!o) return null;
+    if (ray.event) {
+      const r = this.renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((ray.event.clientX - r.left) / r.width) * 2 - 1, -((ray.event.clientY - r.top) / r.height) * 2 + 1);
+      this.raycaster.setFromCamera(ndc, this.camera);
+    } else {
+      this.raycaster.set(new THREE.Vector3(...ray.origin), new THREE.Vector3(...ray.dir).normalize());
+    }
+    o.mesh.updateMatrixWorld(true);
+    let hits = this.raycaster.intersectObject(o.mesh, false);
+    if (this.section && ray.event) hits = hits.filter((h) => this.section.plane.distanceToPoint(h.point) >= -1e-6);
+    const hit = hits[0];
+    if (!hit) return null;
+    const n = hit.face.normal.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(o.mesh.matrixWorld)).normalize();
+    return { point: hit.point.toArray(), normal: n.toArray() };
+  }
+
+  /** Mostra as marcas dos furos: um anel no tamanho do furo e uma setinha para fora. */
+  showMarkers(list) {
+    this.clearMarkers();
+    const clip = this.section ? [this.section.plane] : null;
+    const mat = new THREE.LineBasicMaterial({ color: ACCENT, depthTest: false, transparent: true, clippingPlanes: clip });
+    const matSel = new THREE.LineBasicMaterial({ color: 0x1e6fd9, depthTest: false, transparent: true, clippingPlanes: clip });
+    for (const m of list) {
+      const n = new THREE.Vector3(...m.n).normalize();
+      const x = Math.abs(n.z) < 0.9 ? new THREE.Vector3(0, 0, 1).cross(n).normalize() : new THREE.Vector3(1, 0, 0).cross(n).normalize();
+      const y = n.clone().cross(x);
+      const pts = [];
+      const r = Math.max(0.6, m.r || 1.5);
+      for (let i = 0; i <= 48; i++) {
+        const a = (i / 48) * Math.PI * 2;
+        pts.push(new THREE.Vector3(...m.p).addScaledVector(x, Math.cos(a) * r).addScaledVector(y, Math.sin(a) * r).addScaledVector(n, 0.05));
+      }
+      const ring = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), m.active ? matSel : mat);
+      const p0 = new THREE.Vector3(...m.p);
+      const arrow = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([
+        p0, p0.clone().addScaledVector(n, Math.max(3, r * 1.6)),
+        p0.clone().addScaledVector(x, -r * 0.5), p0.clone().addScaledVector(x, r * 0.5),
+        p0.clone().addScaledVector(y, -r * 0.5), p0.clone().addScaledVector(y, r * 0.5),
+      ]), m.active ? matSel : mat);
+      ring.renderOrder = arrow.renderOrder = 20;
+      this.markerGroup.add(ring, arrow);
+    }
+    this.render();
+  }
+
+  clearMarkers() {
+    for (const c of [...this.markerGroup.children]) {
+      c.geometry.dispose();
+      this.markerGroup.remove(c);
+    }
+    this.render();
+  }
+
+  /** Plano laranja mostrando onde a peça vai ser cortada (axis: 0 = X, 1 = Y, 2 = Z). */
+  showCutPlane(axis, pos, b) {
+    for (const c of [...this.helperGroup.children]) {
+      c.geometry.dispose();
+      c.material.dispose();
+      this.helperGroup.remove(c);
+    }
+    if (axis == null) { this.render(); return; }
+    const pad = 6;
+    const size = [0, 1, 2].map((i) => b.max[i] - b.min[i] + 2 * pad);
+    const center = [0, 1, 2].map((i) => (b.min[i] + b.max[i]) / 2);
+    center[axis] = pos;
+    const dims = axis === 2 ? [size[0], size[1]] : axis === 0 ? [size[1], size[2]] : [size[0], size[2]];
+    const geo = new THREE.PlaneGeometry(dims[0], dims[1]);
+    const plane = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      color: ACCENT, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false,
+    }));
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: ACCENT }));
+    for (const m of [plane, edge]) {
+      if (axis === 0) m.rotation.set(0, Math.PI / 2, 0);
+      else if (axis === 1) m.rotation.set(Math.PI / 2, 0, 0);
+      m.position.set(...center);
+      m.renderOrder = 5;
+      this.helperGroup.add(m);
+    }
     this.render();
   }
 
@@ -371,6 +545,10 @@ export class Viewport extends EventTarget {
       const d = down;
       down = null;
       if (d.button !== 0 || moved > 4 || d.onGizmo || this.gizmo.dragging) return;
+      if (this.pickHandler) {
+        this.pickHandler(e);
+        return;
+      }
       if (this.locked) return;
       const id = this.pick(e);
       const multi = e.shiftKey || e.ctrlKey || e.metaKey;
@@ -385,7 +563,7 @@ export class Viewport extends EventTarget {
       this.doc.setSelection(sel);
     });
     el.addEventListener('dblclick', (e) => {
-      if (this.locked) return;
+      if (this.locked || this.pickHandler) return;
       const id = this.pick(e);
       if (!id) return;
       const part = this.doc.get(id);
@@ -463,6 +641,7 @@ export class Viewport extends EventTarget {
         })
       );
       mesh.add(new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x1d2433, transparent: true, opacity: 0.3 })));
+      if (this.section) this.clipPreviewMesh(mesh);
       this.previewGroup.add(mesh);
     }
     this.render();
@@ -473,7 +652,7 @@ export class Viewport extends EventTarget {
       m.geometry.dispose();
       m.material.dispose();
       for (const c of m.children) {
-        c.geometry.dispose();
+        if (!c.userData.cap) c.geometry.dispose();
         c.material.dispose();
       }
       this.previewGroup.remove(m);
