@@ -6,10 +6,16 @@
 //   { id, type: 'polygon', x, y, d, n, a, hole }      d = diâmetro · n = lados
 //   { id, type: 'path',    pts: [{ x, y, s }], closed, t, hole }
 //                          s = ponto suave (curva) · t = espessura da linha quando ela é aberta
+// e as linhas soltas de CAD (veja cad.js): 'seg' (reta), 'arc', 'circ' e 'pl'.
 //
-// A área final é: todas as formas "peça" juntas, menos todas as formas "furo".
-// Depois ela vira 3D dando altura (extrudar) ou girando em volta do eixo (torno).
+// Desenhos novos (cad: true) funcionam como no SolidWorks: as linhas que fecham
+// um contorno viram peça e um contorno dentro de outro vira furo. Pontas soltas
+// não contam. Formas marcadas como "furo" sempre furam. Linhas abertas da
+// polilinha viram um "fio" com espessura.
+// Desenhos antigos (sem cad) somam as formas "peça" e tiram as formas "furo".
+// Depois a área vira 3D dando altura (extrudar) ou girando em volta do eixo (torno).
 import { Manifold, CrossSection, newCS, scope } from './kernel.js';
+import { isWire, isClosedShape, wireOutline, contourRegion, snapPointsOf } from './cad.js';
 
 export const SKETCH_DEFAULTS = {
   mode: 'extrude', // 'extrude' (dar altura) | 'revolve' (girar em volta do eixo)
@@ -19,6 +25,7 @@ export const SKETCH_DEFAULTS = {
   edgeWhere: 'top', // 'top' | 'both'
   angle: 360,
   round: 0,
+  cad: true, // regras de CAD (contorno dentro de contorno = furo)
   twist: 0, // torcer ao subir (graus)
   taper: 100, // tamanho do topo em % da base (afunilar / abrir)
   shell: 0, // oco: espessura da parede (0 = maciço)
@@ -147,12 +154,15 @@ export function shapeOutline(sh) {
     }
     case 'path':
       return flattenPath(sh.pts || [], !!sh.closed);
+    case 'seg': case 'arc': case 'circ': case 'pl':
+      return wireOutline(sh);
   }
   return [];
 }
 
 /** Pontos importantes da forma (para encaixar o mouse neles). */
 export function keyPoints(sh) {
+  if (isWire(sh)) return snapPointsOf(sh).map((q) => [q[0], q[1]]);
   if (sh.type === 'path') return (sh.pts || []).map((p) => [p.x, p.y]);
   const pts = [[sh.x, sh.y]];
   if (sh.type === 'rect') {
@@ -189,6 +199,7 @@ function strokeContours(poly, width) {
 }
 
 function shapeCS(sh) {
+  if (isWire(sh)) return null;
   const o = shapeOutline(sh);
   if (sh.type === 'path' && !sh.closed) {
     if (o.length < 2) return null;
@@ -207,12 +218,23 @@ function unionCS(list) {
  * Área final do desenho (CrossSection), ou null se não houver nada fechado.
  * Use dentro de scope(). halfPlane: só o lado direito do eixo (para girar).
  */
-export function sketchRegion(shapes, round = 0, halfPlane = false) {
+export function sketchRegion(shapes, round = 0, halfPlane = false, cad = false, info = null) {
   const solids = [], holes = [];
+  const srcSolid = [], srcHole = [];
   for (const sh of shapes || []) {
+    const strokeLine = sh.type === 'path' && !sh.closed;
+    if (!strokeLine && (cad || isWire(sh))) {
+      const o = shapeOutline(sh);
+      if (o.length >= 2) (sh.hole ? srcHole : srcSolid).push({ pts: o, closed: isClosedShape(sh) });
+      continue;
+    }
     const cs = shapeCS(sh);
     if (cs && !cs.isEmpty()) (sh.hole ? holes : solids).push(cs);
   }
+  const rs = contourRegion(srcSolid, info);
+  if (rs) solids.push(rs);
+  const rh = contourRegion(srcHole, info);
+  if (rh) holes.push(rh);
   if (!solids.length) return null;
   let cs = unionCS(solids);
   if (holes.length) cs = cs.subtract(unionCS(holes));
@@ -227,7 +249,7 @@ export function sketchRegion(shapes, round = 0, halfPlane = false) {
 /** Constrói o sólido (Manifold) do desenho. Chamado dentro de scope(). */
 export function buildSketch(p) {
   const revolve = p.mode === 'revolve';
-  const cs = sketchRegion(p.sketch?.shapes, p.round, revolve);
+  const cs = sketchRegion(p.sketch?.shapes, p.round, revolve, !!p.cad);
   if (!cs) {
     throw new Error(revolve
       ? 'Para girar, o desenho precisa ficar do lado direito do eixo.'
@@ -305,7 +327,7 @@ export function sketchCenter(p) {
   try {
     return scope(() => {
       const revolve = p.mode === 'revolve';
-      const cs = sketchRegion(p.sketch?.shapes, p.round, revolve);
+      const cs = sketchRegion(p.sketch?.shapes, p.round, revolve, !!p.cad);
       if (!cs) return [0, 0, 0];
       const b = cs.bounds();
       const cy = (b.min[1] + b.max[1]) / 2;

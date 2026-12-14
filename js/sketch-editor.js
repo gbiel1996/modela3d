@@ -1,9 +1,13 @@
-// Editor de desenho 2D. Desenhe o contorno da peça com linhas, curvas,
-// retângulos, círculos e polígonos — com medidas exatas em mm — e marque formas
-// como "furo". No fim o desenho vira peça 3D (dar altura ou girar em volta do eixo).
+// Editor de desenho 2D (prancheta). Desenhe o contorno da peça com os comandos
+// de CAD (linha, arco, círculo, retângulo…) e modifique com mover, aparar,
+// deslocar, concordar… — pela barra de ferramentas ou digitando o comando, como
+// no AutoCAD. Medidas exatas em mm. No fim o desenho vira peça 3D (extrudar ou
+// girar em volta do eixo), como no SolidWorks.
 import { el, icon, fmt, numField, toast, pickFile, confirmDialog } from './dom.js';
 import { scope } from './kernel.js';
-import { SKETCH_DEFAULTS, shapeOutline, flattenPath, keyPoints, sketchRegion, newShapeId, signedArea } from './sketch.js';
+import { SKETCH_DEFAULTS, shapeOutline, flattenPath, sketchRegion, newShapeId, signedArea } from './sketch.js';
+import { isWire, isClosedShape, snapPointsOf, allIntersections, transformShape, Xf, arcSweep } from './cad.js';
+import { commandMethods, COMMANDS, shortcutOf, SNAP_NAMES, findCommand } from './sketch-commands.js';
 import { prefs } from './store.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -55,6 +59,7 @@ function corners(sh) {
 
 function moveShape(sh, orig, dx, dy) {
   if (sh.type === 'path') sh.pts = orig.pts.map((p) => ({ ...p, x: r4(p.x + dx), y: r4(p.y + dy) }));
+  else if (isWire(sh)) Object.assign(sh, transformShape(structuredClone(orig), Xf.move(dx, dy)));
   else {
     sh.x = r4(orig.x + dx);
     sh.y = r4(orig.y + dy);
@@ -62,24 +67,20 @@ function moveShape(sh, orig, dx, dy) {
 }
 
 function mirrorShape(sh, axisX) {
-  if (sh.type === 'path') {
-    sh.pts = sh.pts.map((p) => ({ ...p, x: r4(2 * axisX - p.x) })).reverse();
-  } else {
-    sh.x = r4(2 * axisX - sh.x);
-    sh.a = r4(-(sh.a || 0));
-  }
+  transformShape(sh, Xf.mirror(axisX, 0, axisX, 1));
 }
 
+// Ferramentas "de arrastar" (sem comando): selecionar, polilinha e curva.
 const TOOLS = [
-  { id: 'select', label: 'Selecionar', key: 'v', icon: 'pointer', hint: 'Clique numa forma para selecionar e arraste para mover. Arraste os quadradinhos para mudar o tamanho ou os pontos.' },
-  { id: 'line', label: 'Linha', key: 'l', icon: 'line', hint: 'Clique para marcar os pontos. Medida exata: digite o comprimento + Enter (25), com ângulo (25<90) ou um ponto X;Y (10;5). Clique no primeiro ponto ou Enter para fechar.' },
-  { id: 'curve', label: 'Curva', key: 'c', icon: 'curve', hint: 'Clique para marcar os pontos: a linha passa suave por eles. Clique no primeiro ponto ou aperte Enter para fechar.' },
-  { id: 'rect', label: 'Retângulo', key: 'r', icon: 'rect', hint: 'Arraste de um canto ao outro (Shift = quadrado). Um clique só cria um quadrado de 20 mm.' },
-  { id: 'ellipse', label: 'Círculo', key: 'o', icon: 'circle', hint: 'Arraste do centro para fora. Um clique só cria um círculo de 20 mm.' },
-  { id: 'polygon', label: 'Polígono', key: 'p', icon: 'polygon', hint: 'Arraste do centro para fora. Depois escolha o número de lados à direita.' },
+  { id: 'select', label: 'Selecionar', icon: 'pointer', hint: 'Clique numa forma para selecionar e arraste para mover. Ou digite um comando (L, C, REC, M, TR, O, F…) e Enter.' },
+  { id: 'line', label: 'Polilinha', icon: 'line', hint: 'POLILINHA: clique os pontos. Digite o comprimento + Enter (25), com ângulo (25<90) ou um ponto (10;5). Clique no 1º ponto ou Enter para fechar.' },
+  { id: 'curve', label: 'Curva', icon: 'curve', hint: 'CURVA: clique os pontos e a linha passa suave por eles. Clique no 1º ponto ou Enter para fechar.' },
 ];
 
-const TYPE_LABEL = { rect: 'Retângulo', ellipse: 'Círculo / oval', polygon: 'Polígono', path: 'Linha / curva' };
+const TYPE_LABEL = {
+  rect: 'Retângulo', ellipse: 'Círculo / oval', polygon: 'Polígono', path: 'Polilinha / curva',
+  seg: 'Linha', arc: 'Arco', circ: 'Círculo', pl: 'Curva (aproximada)',
+};
 
 // Imagem de fundo de cada desenho (só para guiar; fica na memória desta sessão).
 const backgrounds = new Map();
@@ -103,6 +104,8 @@ class SketchEditor {
     const base = { ...structuredClone(SKETCH_DEFAULTS), ...structuredClone(params || {}) };
     this.shapes = base.sketch?.shapes || [];
     delete base.sketch;
+    // Desenho antigo (sem regras de CAD): passa para as regras novas se o resultado não muda
+    if (params?.sketch && params.cad === undefined) base.cad = sameRegion(this.shapes, base.round);
     this.opts = base;
     this.initial = JSON.stringify({ s: this.shapes, o: this.opts });
     this.sel = new Set();
@@ -128,6 +131,7 @@ class SketchEditor {
     this.fit();
     this.setTool('select');
     this.renderSide();
+    window.modela3dSketch = this; // útil para depuração no console
   }
 
   // --- montagem da janela ---------------------------------------------------------
@@ -136,29 +140,41 @@ class SketchEditor {
     this.svg = S('svg', { tabindex: '-1', role: 'img', 'aria-label': 'Área de desenho' });
     this.statusEl = el('div', { class: 'sk-status' });
     this.lenEl = el('div', { class: 'sk-len', hidden: true });
-    this.canvasBox = el('div', { class: 'sk-canvas' }, this.svg, this.statusEl, this.lenEl);
+    this.canvasBox = el('div', { class: 'sk-canvas' }, this.svg, this.statusEl, this.lenEl, this.buildCommandBar());
     this.hintEl = el('div', { class: 'sk-hint' });
 
+    // Barra de ferramentas: cada botão roda o comando (o mesmo que digitar o atalho)
     this.toolBtns = new Map();
-    const tools = el('div', { class: 'sk-tools', role: 'toolbar', 'aria-label': 'Ferramentas de desenho', 'aria-orientation': 'vertical' });
-    for (const t of TOOLS) {
-      const b = el('button', { class: 'sk-tool', title: `${t.label} (${t.key.toUpperCase()})`, onclick: () => this.setTool(t.id) }, icon(t.icon), el('span', {}, t.label));
-      this.toolBtns.set(t.id, b);
-      tools.append(b);
-    }
-    this.holeBtn = el('button', {
-      class: 'sk-tool', title: 'Modo furo (H): as próximas formas que você desenhar viram furo', 'aria-pressed': 'false',
-      onclick: () => this.setHoleMode(!this.holeMode),
-    }, icon('hole'), el('span', {}, 'Furo'));
-    this.undoBtn = el('button', { class: 'sk-tool', title: 'Desfazer (Ctrl+Z)', onclick: () => this.undo() }, icon('undo'), el('span', {}, 'Desfazer'));
+    this.cmdBtns = new Map();
+    const tools = el('div', { class: 'sk-tools', role: 'toolbar', 'aria-label': 'Ferramentas de desenho' });
+    const selBtn = el('button', { class: 'sk-tool', title: 'Selecionar (Esc)', onclick: () => { this.cancelCommand(true); this.setTool('select'); } }, icon('pointer'), el('span', {}, 'Selecionar'));
+    this.toolBtns.set('select', selBtn);
+    const cmdBtn = (c) => {
+      const b = el('button', { class: 'sk-tool', title: `${c.label} — ${c.desc} (digite ${shortcutOf(c)})`, onclick: () => { this.runCommand(c); this.focusCmd(); } },
+        icon(c.icon), el('span', {}, c.label), el('kbd', {}, shortcutOf(c)));
+      this.cmdBtns.set(c.name, b);
+      if (c.name === 'POLILINHA') this.toolBtns.set('line', b);
+      if (c.name === 'CURVA') this.toolBtns.set('curve', b);
+      return b;
+    };
+    const group = (title, list) => el('div', { class: 'sk-group' }, el('h4', {}, title), el('div', { class: 'sk-grid' }, ...list));
+    const pick = (g) => COMMANDS.filter((c) => c.group === g);
+    this.holeBtn = cmdBtn(findCommand('FURO'));
+    this.undoBtn = el('button', { class: 'sk-tool', title: 'Desfazer (Ctrl+Z)', onclick: () => this.undo() }, icon('undo'), el('span', {}, 'Desfazer'), el('kbd', {}, 'U'));
     this.redoBtn = el('button', { class: 'sk-tool', title: 'Refazer (Ctrl+Y)', onclick: () => this.redo() }, icon('redo'), el('span', {}, 'Refazer'));
     tools.append(
-      el('div', { class: 'sk-sep' }),
-      this.holeBtn,
-      el('div', { class: 'sk-sep' }),
-      this.undoBtn,
-      this.redoBtn,
-      el('button', { class: 'sk-tool', title: 'Ver o desenho todo (F)', onclick: () => { this.fit(); this.render(); } }, icon('frame'), el('span', {}, 'Ver tudo'))
+      group('Desenhar', [selBtn, ...pick('draw').map(cmdBtn)]),
+      group('Modificar', pick('modify').map(cmdBtn)),
+      group('Mais', [
+        this.holeBtn,
+        cmdBtn(findCommand('DIST')),
+        cmdBtn(findCommand('EXTRUDAR')),
+        cmdBtn(findCommand('REVOLUCAO')),
+        this.undoBtn,
+        this.redoBtn,
+        cmdBtn(findCommand('ZOOM')),
+        cmdBtn(findCommand('AJUDA')),
+      ])
     );
 
     this.side = el('div', { class: 'sk-side' });
@@ -196,6 +212,7 @@ class SketchEditor {
     this.toastHost = document.getElementById('toasts');
     if (this.toastHost) dlg.append(this.toastHost);
     dlg.showModal();
+    this.focusCmd();
     this.bindPointer();
     this.ro = new ResizeObserver(() => this.render());
     this.ro.observe(this.canvasBox);
@@ -212,6 +229,7 @@ class SketchEditor {
 
   /** Depois de uma mudança: guarda o "antes" para desfazer e redesenha. */
   changed(before, { side = true } = {}) {
+    this.isects = null;
     if (before !== undefined && before !== this.snapshot()) {
       this.undoStack.push(before);
       if (this.undoStack.length > 150) this.undoStack.shift();
@@ -260,10 +278,11 @@ class SketchEditor {
     if (this.draft && id !== this.tool) this.finishDraft();
     this.tool = id;
     for (const [k, b] of this.toolBtns) {
-      b.classList.toggle('on', k === id);
+      b.classList.toggle('on', k === id && (k !== 'select' || !this.cmd));
       b.setAttribute('aria-pressed', String(k === id));
     }
     this.canvasBox.classList.toggle('select', id === 'select');
+    if (this.cmdBtns) this.updatePrompt();
     this.snapMark = null;
     this.target = null;
     this.updateHint();
@@ -278,7 +297,7 @@ class SketchEditor {
   }
 
   updateHint() {
-    const t = TOOLS.find((x) => x.id === this.tool);
+    const t = TOOLS.find((x) => x.id === this.tool) || TOOLS[0];
     let h = t.hint;
     if (this.tool !== 'select' && this.holeMode) h = 'FURO ligado: ' + h;
     if (this.opts.mode === 'revolve' && this.tool !== 'select') h += ' Para girar, desenhe metade do perfil à direita do eixo azul.';
@@ -328,25 +347,34 @@ class SketchEditor {
   }
 
   // --- encaixe (snap) --------------------------------------------------------------
-  /** Encaixa em pontos das formas (cantos, centros, pontos) ou na grade. */
+  /**
+   * Encaixa nos pontos das formas (fim, meio, centro, quadrante, interseção) ou na grade.
+   * exclude: { shape, all } ignora a forma; { shape, point } ignora só aquele ponto dela.
+   */
   snapPoint(p, { e = null, exclude = null } = {}) {
     this.snapMark = null;
     if (!this.snapOn || e?.altKey) return [r4(p[0]), r4(p[1])];
-    const tol = 9 / this.view.k;
+    const tol = 10 / this.view.k;
     let best = null, bd = tol;
-    const consider = (q) => {
-      const d = dist(p, q);
-      if (d < bd) { bd = d; best = q; }
+    const consider = (q, kind) => {
+      const d = dist(p, q) * (kind === 'inter' ? 0.9 : 1);
+      if (d < bd) { bd = d; best = [q[0], q[1], kind]; }
     };
-    consider([0, 0]);
+    consider([0, 0], 'origin');
     for (const sh of this.shapes) {
       if (exclude && sh === exclude.shape && exclude.all) continue;
-      keyPoints(sh).forEach((q, i) => {
-        if (exclude && sh === exclude.shape && i === exclude.index) return;
-        consider(q);
-      });
+      for (const q of snapPointsOf(sh)) {
+        if (exclude && sh === exclude.shape && exclude.point && dist(q, exclude.point) < 1e-9) continue;
+        consider(q, q[2]);
+      }
     }
-    if (this.draft) for (const q of this.draft.pts) consider([q.x, q.y]);
+    if (!exclude) {
+      if (!this.isects) {
+        try { this.isects = allIntersections(this.shapes); } catch (_) { this.isects = []; }
+      }
+      for (const q of this.isects) consider(q, 'inter');
+    }
+    if (this.draft) this.draft.pts.forEach((q, i) => consider([q.x, q.y], i === 0 ? 'first' : 'end'));
     if (best) {
       this.snapMark = best;
       return [r4(best[0]), r4(best[1])];
@@ -358,6 +386,12 @@ class SketchEditor {
   /** Ponto onde o próximo clique da linha/curva vai cair. */
   draftTarget(raw, e) {
     const dr = this.draft;
+    if (dr && dr.pts.length && this.ortho && !e?.shiftKey) {
+      const last = dr.pts[dr.pts.length - 1];
+      const p = this.snapPoint(raw, { e });
+      if (this.snapMark) return p;
+      return Math.abs(p[0] - last.x) >= Math.abs(p[1] - last.y) ? [p[0], last.y] : [last.x, p[1]];
+    }
     if (dr && dr.pts.length && e?.shiftKey) {
       // Shift: ângulos de 15 em 15 graus
       const last = dr.pts[dr.pts.length - 1];
@@ -371,7 +405,7 @@ class SketchEditor {
     if (dr && dr.pts.length >= 3) {
       const f = dr.pts[0];
       if (dist(raw, [f.x, f.y]) * this.view.k < 11) {
-        this.snapMark = [f.x, f.y];
+        this.snapMark = [f.x, f.y, 'first'];
         return [f.x, f.y];
       }
     }
@@ -395,6 +429,13 @@ class SketchEditor {
     } else if (sh.type === 'polygon') {
       const a = (90 + (sh.a || 0)) * DEG;
       list.push({ kind: 'radius', shape: sh, x: sh.x + (Math.cos(a) * sh.d) / 2, y: sh.y + (Math.sin(a) * sh.d) / 2 });
+    } else if (sh.type === 'seg') {
+      list.push({ kind: 'segEnd', shape: sh, index: 0, x: sh.x1, y: sh.y1 }, { kind: 'segEnd', shape: sh, index: 1, x: sh.x2, y: sh.y2 });
+    } else if (sh.type === 'circ' || sh.type === 'arc') {
+      const a = sh.type === 'arc' ? (sh.a0 + arcSweep(sh) / 2) * DEG : 0;
+      list.push({ kind: 'cradius', shape: sh, x: sh.x + sh.r * Math.cos(a), y: sh.y + sh.r * Math.sin(a) });
+    } else if (sh.type === 'pl') {
+      return list;
     } else {
       corners(sh).forEach(([x, y], i) => list.push({ kind: 'corner', shape: sh, index: i, x, y }));
     }
@@ -411,19 +452,27 @@ class SketchEditor {
     return best;
   }
 
+  distToOutline(p, o, closed) {
+    return distToPolyline(p, o, closed);
+  }
+
+  svgEl(tag, attrs, text) {
+    return S(tag, attrs, text);
+  }
+
   hitShape(p) {
     const tol = 6 / this.view.k;
     for (let i = this.shapes.length - 1; i >= 0; i--) {
       const sh = this.shapes[i];
       const o = shapeOutline(sh);
-      const closed = sh.type !== 'path' || sh.closed;
+      const closed = isClosedShape(sh);
       const extra = sh.type === 'path' && !sh.closed ? (sh.t || 2) / 2 : 0;
       if (o.length > 1 && distToPolyline(p, o, closed) <= tol + extra) return sh;
     }
     // dentro: a menor forma que contém o ponto (assim dá para pegar um furo dentro da peça)
     let best = null, ba = Infinity;
     for (const sh of this.shapes) {
-      if (sh.type === 'path' && !sh.closed) continue;
+      if (!isClosedShape(sh)) continue;
       const o = shapeOutline(sh);
       if (o.length >= 3 && pointInPoly(p, o)) {
         const a = Math.abs(signedArea(o));
@@ -437,6 +486,10 @@ class SketchEditor {
   bindPointer() {
     const svg = this.svg;
     svg.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Botão direito sem arrastar = Enter (como no AutoCAD)
+    svg.addEventListener('pointerup', (e) => {
+      if (e.button === 2 && this.rightDown && Math.hypot(e.clientX - this.rightDown[0], e.clientY - this.rightDown[1]) < 5) this.submitCmd();
+    });
     svg.addEventListener('wheel', (e) => {
       e.preventDefault();
       const before = this.world(e);
@@ -464,7 +517,8 @@ class SketchEditor {
   }
 
   onDown(e) {
-    this.svg.focus({ preventScroll: true });
+    if (e.pointerType === 'mouse') this.focusCmd();
+    this.rightDown = e.button === 2 ? [e.clientX, e.clientY] : null;
     if (e.button === 1 || e.button === 2 || (e.button === 0 && this.spaceDown)) {
       this.drag = { type: 'pan', x: e.clientX, y: e.clientY, cx: this.view.cx, cy: this.view.cy };
       this.svg.setPointerCapture(e.pointerId);
@@ -474,14 +528,13 @@ class SketchEditor {
     const raw = this.world(e);
     this.svg.setPointerCapture(e.pointerId);
 
-    if (this.tool === 'line' || this.tool === 'curve') {
-      this.addDraftPoint(raw, e);
+    if (this.cmd) {
+      this.cmdDown(e, raw);
+      this.render();
       return;
     }
-    if (this.tool === 'rect' || this.tool === 'ellipse' || this.tool === 'polygon') {
-      const p = this.snapPoint(raw, { e });
-      this.drag = { type: 'create', start: p, cur: p, moved: false, shift: e.shiftKey, sx: e.clientX, sy: e.clientY };
-      this.render();
+    if (this.tool === 'line' || this.tool === 'curve') {
+      this.addDraftPoint(raw, e);
       return;
     }
     // ferramenta Selecionar
@@ -533,11 +586,24 @@ class SketchEditor {
       return;
     }
     if (d && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 3) d.moved = true;
-    if (d?.type === 'create') {
-      d.cur = this.snapPoint(raw, { e });
-      d.shift = e.shiftKey;
-      const sh = this.shapeFromDrag(d);
-      this.status(d.cur, sh ? this.sizeText(sh) : '');
+    if (d?.type === 'cmdsel') {
+      d.cur = raw;
+      this.render();
+      return;
+    }
+    if (this.cmd) {
+      const pk = this.pending?.kind;
+      this.snapMark = null;
+      if (pk === 'point' || pk === 'number') {
+        this.target = this.cmdPoint(raw, e);
+        this.hover = null;
+      } else {
+        this.target = raw;
+        const sh = pk === 'entity' || pk === 'select' ? this.hitEdge(raw) || (pk === 'select' ? this.hitShape(raw) : null) : null;
+        this.hover = sh?.id || null;
+      }
+      this.svg.style.cursor = pk === 'entity' || pk === 'select' ? (this.hover ? 'pointer' : 'default') : 'none';
+      this.status(this.target);
       this.render();
       return;
     }
@@ -591,9 +657,14 @@ class SketchEditor {
     const d = this.drag;
     this.drag = null;
     try { this.svg.releasePointerCapture(e.pointerId); } catch (_) { /* ok */ }
+    if (this.cmd && !d && e.button === 0) {
+      this.cmdUp(e, this.world(e));
+      this.render();
+      return;
+    }
     if (!d) return;
-    if (d.type === 'create') {
-      this.createFromDrag(d);
+    if (d.type === 'cmdsel') {
+      this.cmdSelectUp(d);
     } else if (d.type === 'move') {
       if (d.moved) this.changed(d.before);
       else if (this.sel.size > 1 && !e.shiftKey) {
@@ -616,6 +687,7 @@ class SketchEditor {
   }
 
   onDbl(e) {
+    if (this.cmd) return;
     if (this.tool === 'line' || this.tool === 'curve') {
       if (this.draft) this.finishDraft();
       return;
@@ -641,50 +713,7 @@ class SketchEditor {
     });
   }
 
-  // --- criar formas -------------------------------------------------------------------
-  shapeFromDrag(d) {
-    let [x0, y0] = d.start;
-    let [x1, y1] = d.cur;
-    const tiny = !d.moved;
-    const base = { id: newShapeId(), hole: this.holeMode };
-    if (this.tool === 'rect') {
-      if (tiny) return { ...base, type: 'rect', x: x0, y: y0, w: 20, h: 20, r: 0, a: 0 };
-      let w = x1 - x0, h = y1 - y0;
-      if (d.shift) {
-        const s = Math.max(Math.abs(w), Math.abs(h));
-        w = Math.sign(w || 1) * s;
-        h = Math.sign(h || 1) * s;
-      }
-      if (Math.abs(w) < 0.2 || Math.abs(h) < 0.2) return null;
-      return { ...base, type: 'rect', x: r4(x0 + w / 2), y: r4(y0 + h / 2), w: r4(Math.abs(w)), h: r4(Math.abs(h)), r: 0, a: 0 };
-    }
-    const R = dist([x0, y0], [x1, y1]);
-    if (this.tool === 'ellipse') {
-      if (tiny) return { ...base, type: 'ellipse', x: x0, y: y0, w: 20, h: 20, a: 0 };
-      if (R < 0.1) return null;
-      return { ...base, type: 'ellipse', x: x0, y: y0, w: r4(2 * R), h: r4(2 * R), a: 0 };
-    }
-    if (this.tool === 'polygon') {
-      if (tiny) return { ...base, type: 'polygon', x: x0, y: y0, d: 20, n: 6, a: 0 };
-      if (R < 0.1) return null;
-      let a = Math.atan2(y1 - y0, x1 - x0) / DEG - 90;
-      a = this.snapOn ? Math.round(a / 15) * 15 : Math.round(a);
-      return { ...base, type: 'polygon', x: x0, y: y0, d: r4(2 * R), n: 6, a: ((a + 540) % 360) - 180 };
-    }
-    return null;
-  }
-
-  createFromDrag(d) {
-    const sh = this.shapeFromDrag(d);
-    if (!sh) return;
-    const before = this.snapshot();
-    this.shapes.push(sh);
-    this.sel = new Set([sh.id]);
-    this.vsel = -1;
-    this.setTool('select');
-    this.changed(before);
-  }
-
+  // --- polilinha e curva --------------------------------------------------------------
   addDraftPoint(raw, e) {
     const p = this.draftTarget(raw, e);
     if (!this.draft) this.draft = { smooth: this.tool === 'curve', hole: this.holeMode, pts: [] };
@@ -723,10 +752,15 @@ class SketchEditor {
     if (!closed) toast('Linha aberta: ela vira um "fio" com a espessura escolhida à direita.', 'info', 5000);
   }
 
-  /** Aplica a medida digitada: "25" (na direção do mouse), "25<90" (ângulo) ou "10;5" (ponto exato). */
-  applyTyped() {
-    const txt = this.typed.replace(/,/g, '.').trim();
+  /** Aplica a medida digitada: "25" (na direção do mouse), "25<90" (ângulo), "10;5" (ponto exato) ou "@10;5" (relativo). */
+  applyTyped(text = this.typed) {
+    let txt = text.replace(/,/g, '.').trim();
     this.typed = '';
+    if (txt.startsWith('@') && txt.includes(';') && this.draft?.pts.length) {
+      const last = this.draft.pts[this.draft.pts.length - 1];
+      const [dx, dy] = txt.slice(1).split(';').map(parseFloat);
+      txt = `${last.x + dx};${last.y + dy}`;
+    } else if (txt.startsWith('@')) txt = txt.slice(1);
     if (txt.includes(';')) {
       const [x, y] = txt.split(';').map(parseFloat);
       if (!isFinite(x) || !isFinite(y)) {
@@ -786,10 +820,19 @@ class SketchEditor {
     const { h, orig } = d;
     const sh = h.shape;
     if (h.kind === 'vertex') {
-      const p = this.snapPoint(raw, { e, exclude: { shape: sh, index: h.index } });
+      const o = orig.pts[h.index];
+      const p = this.snapPoint(raw, { e, exclude: { shape: sh, point: [o.x, o.y] } });
       sh.pts[h.index].x = p[0];
       sh.pts[h.index].y = p[1];
       this.status(p);
+    } else if (h.kind === 'segEnd') {
+      const p = this.snapPoint(raw, { e, exclude: { shape: sh, all: true } });
+      if (h.index === 0) { sh.x1 = p[0]; sh.y1 = p[1]; } else { sh.x2 = p[0]; sh.y2 = p[1]; }
+      this.status(p, `${fmt(Math.hypot(sh.x2 - sh.x1, sh.y2 - sh.y1), 2)} mm`);
+    } else if (h.kind === 'cradius') {
+      const p = this.snapPoint(raw, { e, exclude: { shape: sh, all: true } });
+      sh.r = Math.max(0.05, r4(dist(p, [sh.x, sh.y])));
+      this.status(p, `R ${fmt(sh.r, 2)} mm`);
     } else if (h.kind === 'radius') {
       const p = this.snapPoint(raw, { e, exclude: { shape: sh, all: true } });
       sh.d = Math.max(0.2, r4(2 * dist(p, [sh.x, sh.y])));
@@ -817,11 +860,14 @@ class SketchEditor {
   }
 
   // --- teclado -------------------------------------------------------------------------
+  // As letras e números vão para a linha de comando (como no AutoCAD).
   onKey(e) {
     const t = e.target;
-    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
+    const inCmd = t === this.cmdInput;
+    const typing = !inCmd && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const text = this.cmdInput.value;
     if (e.key === 'Escape') {
       e.preventDefault();
       if (typing) t.blur();
@@ -829,9 +875,11 @@ class SketchEditor {
       return;
     }
     if (typing) return;
+    if (e.key === 'F8') { e.preventDefault(); this.toggleOrtho(); return; }
+    if (e.key === 'F3') { e.preventDefault(); this.toggleOsnap(); return; }
     if (ctrl && k === 'z' && !e.shiftKey) { e.preventDefault(); this.undo(); return; }
     if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); this.redo(); return; }
-    if (ctrl && k === 'a') {
+    if (ctrl && k === 'a' && !(inCmd && text)) {
       e.preventDefault();
       this.sel = new Set(this.shapes.map((s) => s.id));
       this.vsel = -1;
@@ -841,42 +889,40 @@ class SketchEditor {
     }
     if (ctrl && k === 'd') { e.preventDefault(); this.duplicate(); return; }
     if (ctrl) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      this.submitCmd();
+      return;
+    }
     if (e.key === ' ') {
+      // Espaço = Enter (AutoCAD); sem nada para confirmar, segurar o espaço arrasta a vista
       e.preventDefault();
-      this.spaceDown = true;
+      if (text.trim() || this.pending) this.submitCmd();
+      else this.spaceDown = true;
       return;
     }
-    const drawing = this.tool === 'line' || this.tool === 'curve';
-    if (drawing) {
-      if (/^[0-9.,<;-]$/.test(e.key)) {
-        e.preventDefault();
-        this.typed += e.key;
+    if (e.key === 'ArrowUp' && inCmd && !this.cmd && this.cmdHistory.length && (text === '' || this.histPos >= 0)) {
+      e.preventDefault();
+      this.histPos = this.histPos < 0 ? this.cmdHistory.length - 1 : Math.max(0, this.histPos - 1);
+      this.cmdInput.value = this.cmdHistory[this.histPos];
+      return;
+    }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      if (text) {
+        if (!inCmd) { e.preventDefault(); this.cmdInput.value = text.slice(0, -1); this.render(); }
+        return;
+      }
+      e.preventDefault();
+      if (e.key === 'Backspace' && this.draft) {
+        this.draft.pts.pop();
+        if (!this.draft.pts.length) this.draft = null;
         this.render();
         return;
       }
-      if (e.key === 'Backspace') {
-        e.preventDefault();
-        if (this.typed) this.typed = this.typed.slice(0, -1);
-        else if (this.draft) {
-          this.draft.pts.pop();
-          if (!this.draft.pts.length) this.draft = null;
-        }
-        this.render();
-        return;
-      }
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        if (this.typed) this.applyTyped();
-        else this.finishDraft();
-        return;
-      }
-    }
-    if (e.key === 'Delete' || e.key === 'Backspace') {
-      e.preventDefault();
-      this.deleteSel();
+      if (!this.cmd) this.deleteSel();
       return;
     }
-    if (e.key.startsWith('Arrow')) {
+    if (e.key.startsWith('Arrow') && !text) {
       e.preventDefault();
       const s = (e.shiftKey ? 10 : 1) * (e.altKey ? 0.1 : this.grid);
       const dx = e.key === 'ArrowLeft' ? -s : e.key === 'ArrowRight' ? s : 0;
@@ -884,17 +930,20 @@ class SketchEditor {
       this.nudge(dx, dy);
       return;
     }
-    const tool = TOOLS.find((x) => x.key === k);
-    if (tool) {
-      this.setTool(tool.id);
-      return;
+    if (e.key.length === 1 && !e.altKey) {
+      if (!inCmd) {
+        e.preventDefault();
+        this.cmdInput.value += e.key;
+        this.focusCmd();
+      }
+      this.render();
     }
-    if (k === 'h') this.setHoleMode(!this.holeMode);
-    else if (k === 'f') { this.fit(); this.render(); }
   }
 
   escape() {
     if (this.drag) return;
+    if (this.cmdInput.value) { this.cmdInput.value = ''; this.render(); return; }
+    if (this.cmd) { this.cancelCommand(); return; }
     if (this.typed) { this.typed = ''; this.render(); return; }
     if (this.draft) { this.draft = null; this.render(); return; }
     if (this.vsel >= 0) { this.vsel = -1; this.renderSide(); this.render(); return; }
@@ -997,15 +1046,18 @@ class SketchEditor {
     if (!this.regionDirty) return this.region;
     this.regionDirty = false;
     try {
+      const info = {};
       this.region = scope(() => {
-        const cs = sketchRegion(this.shapes, this.opts.round, this.opts.mode === 'revolve');
+        const cs = sketchRegion(this.shapes, this.opts.round, this.opts.mode === 'revolve', !!this.opts.cad, info);
         if (!cs) return null;
         const b = cs.bounds();
         return { polys: cs.toPolygons(), area: cs.area(), min: [b.min[0], b.min[1]], max: [b.max[0], b.max[1]] };
       });
+      this.openEnds = info.openEnds || [];
     } catch (e) {
       console.warn(e);
       this.region = null;
+      this.openEnds = [];
     }
     return this.region;
   }
@@ -1039,10 +1091,12 @@ class SketchEditor {
     for (const sh of this.shapes) {
       const o = shapeOutline(sh);
       if (o.length < 2) continue;
-      const closed = sh.type !== 'path' || sh.closed;
-      const cls = 'sk-shape' + (sh.hole ? ' hole' : '') + (this.sel.has(sh.id) ? ' sel' : '') + (this.hover === sh.id && !this.sel.has(sh.id) ? ' hover' : '');
+      const closed = isClosedShape(sh);
+      const cls = 'sk-shape' + (isWire(sh) ? ' wire' : '') + (sh.hole ? ' hole' : '') + (this.sel.has(sh.id) ? ' sel' : '') + (this.hover === sh.id && !this.sel.has(sh.id) ? ' hover' : '');
       nodes.push(S(closed ? 'polygon' : 'polyline', { points: o.map(([x, y]) => this.P(x, y)).join(' '), class: cls }));
     }
+    // pontas soltas: o contorno não fechou ali
+    for (const [x, y] of this.openEnds || []) nodes.push(S('circle', { cx: this.sx(x), cy: this.sy(y), r: 4, class: 'sk-open' }));
     // medidas da forma selecionada
     const sel = this.selShapes();
     if (sel.length === 1 && this.tool === 'select') this.drawDims(nodes, sel[0]);
@@ -1057,27 +1111,50 @@ class SketchEditor {
       }
     }
     this.drawDraft(nodes);
-    if (this.drag?.type === 'create') {
-      const sh = this.shapeFromDrag(this.drag);
-      if (sh) {
-        nodes.push(S('polygon', { points: shapeOutline(sh).map(([x, y]) => this.P(x, y)).join(' '), class: 'sk-draft' + (sh.hole ? ' hole' : '') }));
-        this.drawDims(nodes, sh);
+    // comando em andamento: prévia, objeto debaixo do mouse e mira
+    const pend = this.pending;
+    if (pend && this.target) {
+      if (this.cmdPreview && (pend.kind === 'point' || pend.kind === 'number')) {
+        try { this.cmdPreview(nodes, this.target); } catch (err) { console.warn(err); }
+      } else if (pend.opts?.hoverPreview && this.hover) {
+        const sh = this.shapes.find((x) => x.id === this.hover);
+        if (sh) try { pend.opts.hoverPreview(nodes, sh, this.target); } catch (err) { console.warn(err); }
       }
     }
-    if (this.drag?.type === 'marquee' && this.drag.moved) {
+    if ((this.drag?.type === 'marquee' || this.drag?.type === 'cmdsel') && this.drag.moved) {
       const d = this.drag;
       const x = Math.min(this.sx(d.start[0]), this.sx(d.cur[0])), y = Math.min(this.sy(d.start[1]), this.sy(d.cur[1]));
-      nodes.push(S('rect', { x, y, width: Math.abs(this.sx(d.cur[0]) - this.sx(d.start[0])), height: Math.abs(this.sy(d.cur[1]) - this.sy(d.start[1])), class: 'sk-marquee' }));
+      const crossing = d.type === 'cmdsel' && d.cur[0] < d.start[0];
+      nodes.push(S('rect', { x, y, width: Math.abs(this.sx(d.cur[0]) - this.sx(d.start[0])), height: Math.abs(this.sy(d.cur[1]) - this.sy(d.start[1])), class: 'sk-marquee' + (crossing ? ' crossing' : '') }));
     }
-    if (this.tool !== 'select' && this.target && !this.drag && !this.draft) {
-      nodes.push(S('path', { d: `M${this.sx(this.target[0]) - 7},${this.sy(this.target[1])}h14M${this.sx(this.target[0])},${this.sy(this.target[1]) - 7}v14`, class: 'sk-cross' }));
+    const pointPick = pend && (pend.kind === 'point' || pend.kind === 'number');
+    if ((this.tool !== 'select' || pointPick) && this.target && !this.drag && !(this.draft && !pointPick)) {
+      const X = this.sx(this.target[0]), Y = this.sy(this.target[1]);
+      if (pointPick) nodes.push(S('path', { d: `M0,${Y}H${this.W}M${X},0V${this.H}`, class: 'sk-crosshair' }));
+      nodes.push(S('path', { d: `M${X - 7},${Y}h14M${X},${Y - 7}v14`, class: 'sk-cross' }));
     }
-    if (this.snapMark) nodes.push(S('circle', { cx: this.sx(this.snapMark[0]), cy: this.sy(this.snapMark[1]), r: 7, class: 'sk-snap' }));
+    if (this.snapMark) this.drawSnapMark(nodes, this.snapMark);
     svg.replaceChildren(...nodes);
 
     this.undoBtn.disabled = !this.undoStack.length && !this.draft;
     this.redoBtn.disabled = !this.redoStack.length;
     this.updateLenBox();
+  }
+
+  /** Marca do encaixe: cada tipo tem um desenho (como no AutoCAD) e o nome. */
+  drawSnapMark(nodes, [x0, y0, kind]) {
+    const x = this.sx(x0), y = this.sy(y0), r = 6;
+    let d;
+    switch (kind) {
+      case 'mid': d = `M${x},${y - r}L${x + r},${y + r * 0.8}L${x - r},${y + r * 0.8}Z`; break;
+      case 'center': nodes.push(S('circle', { cx: x, cy: y, r, class: 'sk-snap' })); d = `M${x - 2},${y}h4M${x},${y - 2}v4`; break;
+      case 'quad': d = `M${x},${y - r}L${x + r},${y}L${x},${y + r}L${x - r},${y}Z`; break;
+      case 'inter': d = `M${x - r},${y - r}L${x + r},${y + r}M${x + r},${y - r}L${x - r},${y + r}`; break;
+      case 'origin': case 'first': nodes.push(S('circle', { cx: x, cy: y, r: 7, class: 'sk-snap' })); d = ''; break;
+      default: d = `M${x - r},${y - r}h${2 * r}v${2 * r}h${-2 * r}Z`;
+    }
+    if (d) nodes.push(S('path', { d, class: 'sk-snap' }));
+    if (kind && SNAP_NAMES[kind]) nodes.push(S('text', { x: x + 10, y: y - 10, class: 'sk-snap-label' }, SNAP_NAMES[kind]));
   }
 
   label(nodes, x, y, text, cls = '') {
@@ -1154,12 +1231,14 @@ class SketchEditor {
   updateLenBox() {
     const box = this.lenEl;
     const drawing = this.tool === 'line' || this.tool === 'curve';
-    if (!drawing || !this.typed) {
+    const text = this.cmdInput?.value || '';
+    const show = text && (drawing || this.pending?.kind === 'point' || this.pending?.kind === 'number');
+    if (!show) {
       box.hidden = true;
       return;
     }
     box.hidden = false;
-    box.textContent = `${this.typed.replace(/\./g, ',')} ↵`;
+    box.textContent = `${text} ↵`;
     const r = this.canvasBox.getBoundingClientRect();
     const [px, py] = this.cursorPx || [r.left + r.width / 2, r.top + r.height / 2];
     box.style.left = Math.min(r.width - 120, px - r.left + 16) + 'px';
@@ -1167,10 +1246,13 @@ class SketchEditor {
   }
 
   status(p, extra = '') {
-    this.statusEl.textContent = p ? `X ${fmt(p[0], 2)}   Y ${fmt(p[1], 2)} mm${extra ? '   ·   ' + extra : ''}` : '';
+    this.statusEl.textContent = extra || '';
+    if (this.coordEl) this.coordEl.textContent = p ? `X ${fmt(p[0], 2)}  Y ${fmt(p[1], 2)}` : '';
   }
 
   sizeText(sh) {
+    if (sh.type === 'seg') return `${fmt(Math.hypot(sh.x2 - sh.x1, sh.y2 - sh.y1), 2)} mm`;
+    if (sh.type === 'circ' || sh.type === 'arc') return `R ${fmt(sh.r, 2)} mm`;
     if (sh.type === 'rect') return `${fmt(sh.w, 2)} × ${fmt(sh.h, 2)} mm`;
     if (sh.type === 'ellipse') return sh.w === sh.h ? `Ø ${fmt(sh.w, 2)} mm` : `${fmt(sh.w, 2)} × ${fmt(sh.h, 2)} mm`;
     if (sh.type === 'polygon') return `Ø ${fmt(sh.d, 2)} mm`;
@@ -1182,11 +1264,16 @@ class SketchEditor {
     const active = document.activeElement;
     const focusKey = active && this.side.contains(active) ? active.dataset.key : null;
     this.side.replaceChildren();
-    const sel = this.selShapes();
+    const sel = this.cmd ? [] : this.selShapes();
     if (sel.length === 1) this.side.append(this.shapeSection(sel[0]));
     else if (sel.length > 1) this.side.append(this.multiSection(sel));
     else this.side.append(this.helpSection());
     this.side.append(this.drawingSection(), this.solidSection());
+    if (!sel.length) this.side.append(this.commandsSection());
+    if (this.showCmdHelp) {
+      this.showCmdHelp = false;
+      this.side.querySelector('.sk-cmd-list')?.scrollIntoView({ block: 'start' });
+    }
     if (focusKey) this.side.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)?.focus();
   }
 
@@ -1223,10 +1310,50 @@ class SketchEditor {
     );
   }
 
+  /** Medidas das linhas soltas de CAD (linha, arco, círculo). */
+  wireRows(sh) {
+    const set = (k) => (v) => this.edit(() => { sh[k] = v; });
+    const rows = [];
+    if (sh.type === 'seg') {
+      const len = Math.hypot(sh.x2 - sh.x1, sh.y2 - sh.y1);
+      const ang = Math.atan2(sh.y2 - sh.y1, sh.x2 - sh.x1) / DEG;
+      const polar = (L, A) => this.edit(() => { sh.x2 = r4(sh.x1 + L * Math.cos(A * DEG)); sh.y2 = r4(sh.y1 + L * Math.sin(A * DEG)); });
+      rows.push(
+        el('h4', { class: 'sk-sub' }, 'Início'),
+        el('div', { class: 'grid2' }, this.num('x1', 'X', sh.x1, set('x1')), this.num('y1', 'Y', sh.y1, set('y1'))),
+        el('h4', { class: 'sk-sub' }, 'Fim'),
+        el('div', { class: 'grid2' }, this.num('x2', 'X', sh.x2, set('x2')), this.num('y2', 'Y', sh.y2, set('y2'))),
+        el('div', { class: 'grid2' },
+          this.num('len', 'Comprimento', len, (v) => polar(v, ang), { min: 0.001 }),
+          this.num('ang', 'Ângulo', ang, (v) => polar(len, v), { step: 15, unit: '°' })
+        )
+      );
+    } else if (sh.type === 'arc' || sh.type === 'circ') {
+      rows.push(
+        el('div', { class: 'grid2' }, this.num('x', 'Centro X', sh.x, set('x')), this.num('y', 'Centro Y', sh.y, set('y'))),
+        el('div', { class: 'grid2' },
+          this.num('r', 'Raio', sh.r, set('r'), { min: 0.01 }),
+          this.num('dia', 'Diâmetro', sh.r * 2, (v) => this.edit(() => { sh.r = r4(v / 2); }), { min: 0.02 })
+        )
+      );
+      if (sh.type === 'arc') {
+        rows.push(el('div', { class: 'grid2' },
+          this.num('a0', 'Ângulo inicial', sh.a0, (v) => this.edit(() => { sh.a0 = r4(((v % 360) + 360) % 360); }), { step: 15, unit: '°' }),
+          this.num('a1', 'Ângulo final', sh.a1, (v) => this.edit(() => { sh.a1 = r4(((v % 360) + 360) % 360); }), { step: 15, unit: '°' })
+        ), el('p', { class: 'muted small' }, `Abertura ${fmt(arcSweep(sh), 2)}° (sentido anti-horário).`));
+      }
+    } else {
+      rows.push(el('p', { class: 'muted small' }, `Curva com ${sh.pts.length} pontos. Use APARAR, QUEBRAR, MOVER, GIRAR… nela.`));
+    }
+    return rows;
+  }
+
   shapeSection(sh) {
     const set = (k) => (v) => this.edit(() => { sh[k] = v; });
     const rows = [];
-    if (sh.type === 'path') {
+    if (isWire(sh)) {
+      rows.push(...this.wireRows(sh));
+    } else if (sh.type === 'path') {
       const closed = el('input', { type: 'checkbox' });
       closed.checked = !!sh.closed;
       closed.addEventListener('change', () => {
@@ -1302,17 +1429,43 @@ class SketchEditor {
 
   helpSection() {
     const k = (t) => el('kbd', {}, t);
+    if (this.cmd) {
+      return el('div', { class: 'sk-help' },
+        el('h2', {}, `Comando: ${this.cmd.def.label}`),
+        el('p', { class: 'small' }, this.cmd.def.desc + '.'),
+        el('p', { class: 'muted small' }, 'Siga a pergunta na linha de comando, embaixo. Clique na tela ou digite o valor e Enter. ', k('Esc'), ' cancela.'),
+        el('ul', { class: 'small sk-input-help' },
+          el('li', {}, k('10;5'), ' ponto exato (X;Y)'),
+          el('li', {}, k('@10;0'), ' a partir do último ponto'),
+          el('li', {}, k('@25<90'), ' distância<ângulo'),
+          el('li', {}, k('25'), ' distância na direção do mouse'),
+          el('li', {}, k('F8'), ' orto (só horizontal/vertical) · ', k('Shift'), ' ângulos de 15°')
+        )
+      );
+    }
     return el('div', { class: 'sk-help' },
       el('h2', {}, this.shapes.length ? 'Nenhuma forma selecionada' : 'Como desenhar'),
       el('ol', {},
-        el('li', {}, 'Escolha uma ferramenta à esquerda: ', el('b', {}, 'Linha, Curva, Retângulo, Círculo'), ' ou ', el('b', {}, 'Polígono'), '.'),
-        el('li', {}, 'Para medidas exatas, selecione a forma e digite os números aqui. Na Linha, digite o comprimento (ex.: ', k('25'), ' ', k('Enter'), ').'),
-        el('li', {}, 'Para fazer um ', el('b', {}, 'furo'), ', ligue o botão Furo antes de desenhar — ou troque a forma para "Furo" depois.'),
-        el('li', {}, 'Clique em ', el('b', {}, 'Criar peça 3D'), '.')
+        el('li', {}, 'Desenhe com os comandos da esquerda ou ', el('b', {}, 'digite o comando'), ' e ', k('Enter'), ': ', k('L'), ' linha, ', k('C'), ' círculo, ', k('REC'), ' retângulo, ', k('A'), ' arco.'),
+        el('li', {}, 'Modifique: ', k('M'), ' mover, ', k('TR'), ' aparar, ', k('O'), ' deslocar, ', k('F'), ' concordar, ', k('MI'), ' espelhar.'),
+        el('li', {}, 'O que fecha um contorno vira peça; um contorno dentro de outro vira ', el('b', {}, 'furo'), '. Pontas soltas aparecem em vermelho.'),
+        el('li', {}, k('EXT'), ' (Extrudar) dá altura e cria a peça 3D — ou clique em ', el('b', {}, 'Criar peça 3D'), '.')
       ),
       el('p', { class: 'muted small' },
-        'Rodinha: zoom · Botão direito arrastando: mover a vista · ', k('Shift'), ' ângulos de 15° · ', k('Alt'), ' sem encaixe · ', k('Esc'), ' cancelar'
+        'Rodinha: zoom · Botão direito: Enter (arrastando, move a vista) · ', k('Enter'), '/', k('Espaço'), ' repete o último comando · ', k('Esc'), ' cancela'
       )
+    );
+  }
+
+  commandsSection() {
+    const row = (c) => el('tr', {},
+      el('td', {}, el('kbd', {}, shortcutOf(c))),
+      el('td', {}, el('button', { class: 'link-btn', onclick: () => { this.runCommand(c); this.focusCmd(); } }, c.name)),
+      el('td', { class: 'muted' }, c.desc)
+    );
+    return this.section('Comandos',
+      el('table', { class: 'sk-cmd-list' }, el('tbody', {}, ...COMMANDS.map(row))),
+      el('p', { class: 'muted small' }, 'Também valem os nomes em inglês do AutoCAD (LINE, TRIM, OFFSET, FILLET…).')
     );
   }
 
@@ -1326,7 +1479,9 @@ class SketchEditor {
         ? 'Só há furos: desenhe também uma forma "Peça" para furar.'
         : this.opts.mode === 'revolve' && this.shapes.length
           ? 'Nada do lado direito do eixo azul — é só essa parte que gira.'
-          : 'Ainda não há nenhuma forma fechada.';
+          : this.openEnds?.length
+            ? 'O contorno ainda não fechou: veja as pontas soltas em vermelho.'
+            : 'Ainda não há nenhuma forma fechada.';
     const gridSel = el('select', { 'aria-label': 'Tamanho da grade' },
       ...[0.1, 0.5, 1, 2, 5, 10].map((g) => el('option', { value: String(g) }, `${fmt(g, 1)} mm`))
     );
@@ -1340,6 +1495,7 @@ class SketchEditor {
     snap.addEventListener('change', () => {
       this.snapOn = snap.checked;
       prefs.set('sketchSnap', this.snapOn);
+      this.updateToggles();
     });
     const bgRows = [];
     if (this.bg) {
@@ -1365,7 +1521,8 @@ class SketchEditor {
         el('label', { class: 'field' }, el('span', {}, 'Grade'), gridSel),
         this.num('round', 'Arredondar todos os cantos', this.opts.round, (v) => { this.opts.round = v; this.regionDirty = true; this.render(); this.renderSide(); }, { min: 0, step: 0.5 })
       ),
-      el('label', { class: 'check' }, snap, el('span', {}, 'Encaixar na grade e nos pontos')),
+      el('label', { class: 'check' }, snap, el('span', {}, 'Encaixar na grade e nos pontos (F3)')),
+      this.opts.cad ? null : el('p', { class: 'muted small' }, 'Desenho antigo: formas "peça" dentro de outras somam (não furam). Use "Furo" para furar.'),
       ...bgRows
     );
   }
@@ -1441,6 +1598,7 @@ class SketchEditor {
 
   // --- terminar ------------------------------------------------------------------------
   finish() {
+    if (this.cmd && this.pending) this.cancelCommand(true);
     if (this.draft) this.finishDraft();
     this.regionDirty = true;
     const r = this.getRegion();
@@ -1464,6 +1622,8 @@ class SketchEditor {
 
   close(value) {
     this.closing = true;
+    if (window.modela3dSketch === this) delete window.modela3dSketch;
+    if (this.pending) this.cancelCommand(true);
     window.removeEventListener('keydown', this.keyDown);
     window.removeEventListener('keyup', this.keyUp);
     this.ro.disconnect();
@@ -1472,5 +1632,22 @@ class SketchEditor {
     this.dlg.close();
     this.dlg.remove();
     this.resolve(value);
+  }
+}
+
+Object.assign(SketchEditor.prototype, commandMethods);
+
+/** O desenho antigo dá o mesmo resultado com as regras de CAD? (então pode migrar) */
+function sameRegion(shapes, round) {
+  try {
+    return scope(() => {
+      const a = sketchRegion(shapes, round, false, false);
+      const b = sketchRegion(shapes, round, false, true);
+      if (!a || !b) return !a && !b;
+      const diff = a.subtract(b).area() + b.subtract(a).area();
+      return diff < 1e-3 * Math.max(1, a.area());
+    });
+  } catch (_) {
+    return false;
   }
 }

@@ -392,9 +392,9 @@ export function helpDialog() {
             el('p', {}, 'Clique numa peça para selecionar. Arraste as setas coloridas para mover, ou digite as medidas em milímetros no painel da direita.')
           ),
           el('section', {},
-            el('h3', {}, 'Desenhar sua própria peça'),
-            el('p', {}, 'Clique em ', el('b', {}, 'Desenhar peça'), ' (ou ', k('D'), '). Desenhe com Linha, Curva, Retângulo, Círculo e Polígono, digite as medidas exatas e marque formas como ', el('b', {}, 'Furo'), '.'),
-            el('p', {}, 'No fim escolha ', el('b', {}, 'Dar altura'), ' (placas, chaveiros, suportes) ou ', el('b', {}, 'Girar'), ' (copos, vasos, pinos). Para mudar depois, dê dois cliques na peça.')
+            el('h3', {}, 'Desenhar sua própria peça (como no CAD)'),
+            el('p', {}, 'Clique em ', el('b', {}, 'Desenhar peça'), ' (ou ', k('D'), '). Use os botões ou digite o comando e ', k('Enter'), ', como no AutoCAD: ', k('L'), ' linha, ', k('C'), ' círculo, ', k('REC'), ' retângulo, ', k('A'), ' arco, ', k('M'), ' mover, ', k('TR'), ' aparar, ', k('O'), ' deslocar, ', k('F'), ' concordar…'),
+            el('p', {}, 'Pontos: clique ou digite ', k('10;5'), ', ', k('@10;0'), ' ou ', k('@25<90'), '. O que fecha um contorno vira peça; contorno dentro de contorno vira furo. ', k('EXT'), ' extruda (dá altura) e cria a peça 3D. Para mudar depois, dê dois cliques na peça.')
           ),
           el('section', {},
             el('h3', {}, '2. Una o logo ou texto à base'),

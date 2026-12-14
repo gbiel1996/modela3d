@@ -23,15 +23,36 @@ Você escolhe a **altura ou profundidade** em milímetros (com atalhos de 2, 3 e
 
 A espessura do logo ou texto não importa: o programa ajusta sozinho para a altura escolhida.
 
-## Desenhar sua própria peça
+## Desenhar sua própria peça (comandos de CAD)
 
-Clique em **Desenhar peça** (ou aperte `D`) para abrir a prancheta 2D, com grade em milímetros:
+Clique em **Desenhar peça** (ou aperte `D`) para abrir a prancheta 2D, com grade em milímetros. Ela funciona como o AutoCAD para desenhar e como o SolidWorks para virar 3D: use os botões da esquerda ou **digite o comando e `Enter`** na linha de comando (embaixo).
 
-- **Ferramentas**: Linha, Curva, Retângulo (com cantos arredondados), Círculo/oval e Polígono.
-- **Medidas exatas**: selecione a forma e digite centro, largura, altura, raio e rotação. Na Linha, digite o comprimento e `Enter` (`25`), com ângulo (`25<90`) ou um ponto exato (`10;5`), como no AutoCAD.
-- **Furos**: ligue o botão **Furo** antes de desenhar, ou troque qualquer forma para "Furo" depois.
-- **Encaixe** na grade e nos pontos (cantos, centros), `Shift` para ângulos de 15°, **cópia espelhada** para peças simétricas e **imagem de fundo** para copiar o contorno de um logo ou foto.
-- **Virar peça 3D**: **Dar altura** (placas, chaveiros, suportes), com borda **reta, chanfrada ou arredondada**; ou **Girar (torno)** em volta de um eixo (copos, vasos, pinos, botões).
+| Desenhar | Atalho | | Modificar | Atalho |
+|---|---|---|---|---|
+| Linha | `L` | | Mover | `M` |
+| Polilinha | `PL` | | Copiar | `CO` |
+| Arco (3 pontos ou centro) | `A` | | Girar | `RO` |
+| Círculo (raio, diâmetro, 2P, 3P) | `C` | | Espelhar | `MI` |
+| Retângulo (com raio nos cantos) | `REC` | | Escala (fator ou referência) | `SC` |
+| Polígono | `POL` | | Aparar | `TR` |
+| Elipse | `EL` | | Estender | `EX` |
+| Curva | `SPL` | | Deslocar (offset) | `O` |
+| | | | Concordar (filete) | `F` |
+| **Outros** | | | Chanfrar | `CHA` |
+| Medir distância | `DI` | | Quebrar | `BR` |
+| Extrudar (cria a peça 3D) | `EXT` | | Matriz (grade ou polar) | `AR` |
+| Revolução (torno) | `REV` | | Explodir | `X` |
+| Furo (liga/desliga) | `FURO` | | Apagar | `E` |
+
+Também valem os nomes completos em português (LINHA, APARAR, DESLOCAR…) e em inglês (LINE, TRIM, OFFSET, FILLET…).
+
+- **Pontos**: clique na tela ou digite `10;5` (absoluto), `@10;0` (a partir do último ponto), `@25<90` (distância e ângulo) ou só `25` (distância na direção do mouse).
+- **Encaixe nos objetos** (`F3`): extremidade, meio, centro, quadrante e interseção, cada um com sua marca. **Orto** (`F8`) trava na horizontal/vertical; `Shift` dá ângulos de 15°.
+- `Enter`, `Espaço` ou o botão direito confirmam; `Enter` vazio repete o último comando; `Esc` cancela. Selecione os objetos antes ou depois do comando; arrastando da esquerda para a direita pega o que está inteiro dentro, da direita para a esquerda pega o que encosta.
+- **Contornos como no SolidWorks**: o que fecha um contorno vira peça; um contorno dentro de outro vira furo (e um dentro do furo vira ilha). Pontas soltas aparecem em vermelho. O botão **Furo** continua valendo para marcar furos.
+- **Medidas exatas** também no painel da direita: comprimento e ângulo da linha, raio do arco, centro e tamanho das formas.
+- **Imagem de fundo** para copiar o contorno de um logo ou foto, e **cópia espelhada** para peças simétricas.
+- **Virar peça 3D**: `EXT` (ou **Dar altura**) para placas, chaveiros e suportes, com borda **reta, chanfrada ou arredondada**; ou `REV` (**Girar**) em volta do eixo, para copos, vasos, pinos e botões.
 - A peça continua editável: dê **dois cliques** nela (ou use **Editar desenho**) para mudar o desenho depois.
 
 ## Furos, roscas, parafusos e porcas
@@ -113,7 +134,8 @@ Os arquivos saem sempre como sólidos fechados (sem furos na malha), prontos par
 | Unir peças | `U` |
 | Assistente de furo | `H` |
 | Desenhar peça | `D` |
-| No desenho: Selecionar / Linha / Curva / Retângulo / Círculo / Polígono / Furo | `V` / `L` / `C` / `R` / `O` / `P` / `H` |
+| No desenho: comandos de CAD | digite o atalho e `Enter` (veja a tabela acima) |
+| No desenho: orto / encaixe nos objetos | `F8` / `F3` |
 | Mover 1 mm (10 mm com Shift) | setas do teclado |
 | Subir / descer | `PgUp` / `PgDn` |
 | Desfazer / refazer | `Ctrl+Z` / `Ctrl+Y` |
@@ -136,6 +158,7 @@ Site estático, sem etapa de compilação: HTML, CSS e JavaScript (módulos ES).
 | `js/holes.js`, `js/hole-panel.js` | **Assistente de furo**: geometria de cada tipo de furo e o painel. |
 | `js/shapes.js` | Formas paramétricas, texto e fontes ([opentype.js](https://github.com/opentypejs/opentype.js), fontes do [Fontsource](https://fontsource.org)). |
 | `js/sketch.js`, `js/sketch-editor.js` | **Desenhar peça**: prancheta 2D e transformação do desenho em sólido (dar altura, bordas, girar). |
+| `js/cad.js`, `js/sketch-commands.js` | Geometria de CAD (interseções, aparar, estender, deslocar, concordar, contornos fechados) e a linha de comando com os comandos. |
 | `js/importers.js` | Importação de SVG, imagem e STL. |
 | `js/exporters.js` | Exportação STL, 3MF multicor e arquivo de projeto. |
 | `js/viewport.js` | Área 3D com [three.js](https://threejs.org): mesa, seleção e setas de mover/girar. |

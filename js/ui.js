@@ -188,7 +188,7 @@ export class UI {
           else if (k === 'e') this.setMode('scale');
           else if (k === 'u') app.openJoin();
           else if (k === 'h') app.openHoles();
-          else if (k === 'd') app.drawNew();
+          else if (k === 'd') { e.preventDefault(); app.drawNew(); }
           else if (k === 'f') this.frame();
       }
     });
