@@ -441,7 +441,9 @@ export function helpDialog() {
             el('p', { class: 'muted small' }, 'Nos campos de medida dá para usar vírgula, contas (ex.: 30/2) e as setas ↑ ↓ do teclado.')
           )
         ),
-        el('div', { class: 'modal-actions' }, el('button', { class: 'btn primary', onclick: () => close(true) }, 'Entendi'))
+        el('div', { class: 'modal-actions' },
+          el('span', { class: 'muted small version-note' }, 'Modela3D · versão de 14/12/2026'),
+          el('button', { class: 'btn primary', onclick: () => close(true) }, 'Entendi'))
       );
     },
   });

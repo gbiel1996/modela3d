@@ -77,6 +77,7 @@ export const ICONS = {
   extrude: svg('<path d="M4 16 12 20l8-4-8-4z"/><path d="M12 12V4m-3 3 3-3 3 3"/>'),
   revolve: svg('<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M12 6c4 0 6 2.5 6 6s-2 6-6 6"/><path d="m15 16 3 2-1 3"/>'),
   ortho: svg('<path d="M5 19V5M5 19h14"/><path d="m3 7 2-2 2 2M17 17l2 2-2 2"/>'),
+  install: svg('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M12 7v6m-3-3 3 3 3-3"/>'),
   terminal: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/>'),
   section: svg('<path d="M12 3a9 9 0 1 0 0 18z"/><path d="M12 3a9 9 0 0 1 0 18" stroke-dasharray="2 2"/><path d="M12 7h3M12 10.5h5M12 14h4.5M12 17.5h3"/>'),
 };

@@ -6,6 +6,9 @@
   <title>Modela3D — modelagem 3D simples para impressão</title>
   <meta name="description" content="Modelagem 3D simples para impressoras 3D: chaveiros, logos com alto relevo, faceado e relevo negativo, furos, roscas, parafusos e porcas. Exporta STL e 3MF multicor.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 29 9.5v13L16 30 3 22.5v-13z' fill='%23f26b1d'/%3E%3Cpath d='M16 2v28M3 9.5l13 7.5 13-7.5' stroke='%23fff' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#1b2130">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="css/style.css">
   <script type="importmap">
   {
@@ -40,6 +43,7 @@
       <button class="tb-btn" data-act="holes" data-icon="holeWizard" title="Assistente de furo: simples, escareado, rebaixado, roscado, inserto, porca, ímã… (H)">Furo</button>
       <button class="tb-btn join-btn" data-act="join" data-icon="join" title="Unir peças: alto relevo, faceado, relevo negativo… (U)">Unir peças</button>
       <button class="tb-btn export-btn" data-act="export" data-icon="download" title="Exportar para o fatiador">Exportar</button>
+      <button class="tb-btn install-btn" id="install-btn" data-icon="install" title="Instalar o Modela3D como app no computador (janela própria, ícone no menu Iniciar, funciona sem internet)" hidden>Instalar app</button>
       <button class="tb-btn icon-only" data-act="help" data-icon="help" title="Como usar" aria-label="Como usar"></button>
     </header>
 
@@ -66,6 +70,7 @@
       <div class="empty-hint" id="empty-hint">
         <h2>Vamos modelar!</h2>
         <p><b>Desenhe</b> sua peça, escolha um <b>chaveiro pronto</b> ou uma <b>forma</b> à esquerda,<br>ou arraste para cá um logo (SVG, PNG) ou arquivo STL.</p>
+        <p class="version-line" id="version-line"></p>
       </div>
       <div class="statusbar">
         <span id="status-text"></span>

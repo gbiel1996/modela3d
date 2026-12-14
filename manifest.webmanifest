@@ -1,0 +1,29 @@
+{
+  "name": "Modela3D — modelagem 3D para impressão",
+  "short_name": "Modela3D",
+  "description": "Modelagem 3D simples para impressoras 3D: chaveiros, logos em relevo, furos, roscas, parafusos e desenho com comandos de CAD.",
+  "lang": "pt-BR",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "background_color": "#eef1f5",
+  "theme_color": "#1b2130",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/x-modela3d": [".modela3d"],
+        "model/stl": [".stl"],
+        "image/svg+xml": [".svg"]
+      }
+    }
+  ],
+  "categories": ["design", "productivity", "utilities"]
+}

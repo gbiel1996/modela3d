@@ -128,9 +128,13 @@ Os arquivos saem sempre como sólidos fechados (sem furos na malha), prontos par
 
 **Online:** abra **https://gbiel1996.github.io/modela3d/** no Chrome, Edge ou Firefox.
 
-**No seu computador (Windows):** baixe o repositório (botão verde **Code → Download ZIP**), descompacte e dê dois cliques em `Abrir-Modela3D.bat`. Ele abre o programa em `http://localhost:8080`. Feche a janela preta para parar.
+**Como app no PC (recomendado no Windows):** abra o link acima no **Edge** ou no **Chrome** e clique em **Instalar app** (na barra de cima do Modela3D, ou no ícone de instalar da barra de endereço). O Modela3D ganha janela própria, ícone no menu Iniciar e na área de trabalho, **funciona sem internet** depois da primeira vez e se atualiza sozinho. Arquivos `.modela3d`, `.stl` e `.svg` podem ser abertos com ele pelo Windows. Não é um `.exe`, então o Controle de Aplicativo Inteligente do Windows não bloqueia.
 
-> É preciso estar conectado à internet: as bibliotecas 3D e as fontes são carregadas de um CDN.
+**Pelo ZIP (sem instalar):** baixe o repositório (botão verde **Code → Download ZIP**), clique com o botão direito no ZIP → **Propriedades** → marque **Desbloquear** → OK, descompacte e dê dois cliques em `Abrir-Modela3D.bat`. Ele abre o programa em `http://localhost:8080`. Feche a janela preta para parar. (Sem o "Desbloquear", o Controle de Aplicativo Inteligente do Windows pode bloquear o `.bat`.)
+
+Para saber qual versão está aberta, veja a data na tela inicial ou no fim da ajuda (`?`).
+
+> Na primeira vez é preciso estar conectado à internet: as bibliotecas 3D e as fontes vêm de um CDN. No app instalado, elas ficam guardadas para usar sem internet.
 
 ## Atalhos
 
