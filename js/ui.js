@@ -1,7 +1,8 @@
 // Liga a interface (barra de cima, painéis, atalhos, arrastar arquivos) às ações do App.
-import { icon } from './dom.js';
+import { icon, toast } from './dom.js';
 import { buildPalette, PropsPanel, PartList, statusText, BEDS } from './panels.js';
 import { JoinPanel } from './join-panel.js';
+import { HolePanel } from './hole-panel.js';
 import { helpDialog, exportMenu } from './dialogs.js';
 import { prefs } from './store.js';
 
@@ -24,8 +25,15 @@ export class UI {
       undo: () => app.undo(),
       redo: () => app.redo(),
       join: () => app.openJoin(),
+      holes: () => app.openHoles(),
       help: () => helpDialog(),
       frame: () => this.frame(),
+      section: (e) => {
+        const on = app.viewport.setSection(!app.viewport.section);
+        e.currentTarget.classList.toggle('on', on);
+        e.currentTarget.setAttribute('aria-pressed', String(on));
+        if (on) toast('Vista em corte: a metade da frente some e o corte aparece em laranja. Clique numa peça para cortar no meio dela.', 'info', 5000);
+      },
       export: (e) => exportMenu(e.currentTarget, (kind) => app.export(kind)),
     };
     for (const b of document.querySelectorAll('[data-act]')) {
@@ -41,6 +49,7 @@ export class UI {
     this.props = new PropsPanel(app, $('#props'));
     this.parts = new PartList(app, $('#partlist'));
     this.join = new JoinPanel(app, $('#joinpanel'));
+    this.holes = new HolePanel(app, $('#holepanel'));
 
     // Ferramentas da área 3D
     this.modeButtons = [...document.querySelectorAll('[data-mode]')];
@@ -83,10 +92,15 @@ export class UI {
     if (b) this.palette.bedSel.value = b.id;
   }
 
+  /** Painel que está tomando conta do lado direito (unir peças ou furos), se houver. */
+  get panel() {
+    return this.join.active ? this.join : this.holes.active ? this.holes : null;
+  }
+
   onDocChange(type) {
-    if (this.join.active) {
-      // Se algo mudou durante a união (ex.: desfazer), sai do modo união.
-      if (type === 'structure') this.join.close();
+    if (this.panel) {
+      // Se algo mudou durante a união ou os furos (ex.: desfazer), fecha o painel.
+      if (type === 'structure') this.panel.close();
       else return;
     }
     if (type === 'transform') {
@@ -113,6 +127,12 @@ export class UI {
     this.join.open(parts);
   }
 
+  openHoles(part) {
+    $('#props').hidden = true;
+    $('#partlist').hidden = true;
+    this.holes.open(part);
+  }
+
   showMainPanels() {
     $('#props').hidden = false;
     $('#partlist').hidden = false;
@@ -130,9 +150,10 @@ export class UI {
       const ctrl = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
 
-      if (this.join.active) {
-        if (e.key === 'Escape') { e.preventDefault(); this.join.close(); }
-        else if (e.key === 'Enter' && !typing) { e.preventDefault(); this.join.apply(); }
+      if (this.panel) {
+        const panel = this.panel;
+        if (e.key === 'Escape') { e.preventDefault(); panel.close(); }
+        else if (e.key === 'Enter' && !typing) { e.preventDefault(); panel.apply(); }
         return;
       }
       if (ctrl && k === 's') { e.preventDefault(); app.saveProject(); return; }
@@ -166,6 +187,7 @@ export class UI {
           else if (k === 'g') this.setMode('rotate');
           else if (k === 'e') this.setMode('scale');
           else if (k === 'u') app.openJoin();
+          else if (k === 'h') app.openHoles();
           else if (k === 'd') app.drawNew();
           else if (k === 'f') this.frame();
       }

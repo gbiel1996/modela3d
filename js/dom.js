@@ -126,11 +126,11 @@ export function toast(msg, kind = 'info', ms = 4200) {
  * Abre uma janela modal. build(body, close) monta o conteúdo.
  * Retorna uma Promise com o valor passado para close(valor).
  */
-export function modal({ title, build, wide = false }) {
+export function modal({ title, build, wide = false, cls = '' }) {
   // Evita abrir uma segunda janela por cima (ex.: Enter apertado duas vezes)
   if (document.querySelector('dialog.modal[open]')) return Promise.resolve(null);
   return new Promise((resolve) => {
-    const dlg = el('dialog', { class: 'modal' + (wide ? ' wide' : '') });
+    const dlg = el('dialog', { class: 'modal' + (wide ? ' wide' : '') + (cls ? ' ' + cls : '') });
     const body = el('div', { class: 'modal-body' });
     let done = false;
     const close = (v) => {

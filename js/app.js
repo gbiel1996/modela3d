@@ -2,14 +2,15 @@
 import { Doc, makePart, newId, clonePart } from './doc.js';
 import { Viewport } from './viewport.js';
 import { SHAPES, buildShapeMesh, prepareShape, addCustomFont, customFonts, fontList } from './shapes.js';
-import { worldBounds, partSize, unionBounds, centerMesh, partMatrix } from './kernel.js';
+import * as THREE from 'three';
+import { worldBounds, partSize, unionBounds, centerMesh, partMatrix, scope, partManifold, fromManifold } from './kernel.js';
 import { computeOutlineBase, guessBase } from './join.js';
 import { parseSVG, svgToMeshes, loadImage, imageToMesh, parseSTL } from './importers.js';
 import {
   download, exportSTLSingle, exportSTLPerColor, export3MF, serializeProject, deserializeProject,
 } from './exporters.js';
 import { toast, confirmDialog, pickFile } from './dom.js';
-import { svgImportDialog, imageImportDialog, outlineDialog, nameDialog, repeatDialog } from './dialogs.js';
+import { svgImportDialog, imageImportDialog, outlineDialog, nameDialog, repeatDialog, splitDialog } from './dialogs.js';
 import { SKETCH_DEFAULTS, sketchCenter } from './sketch.js';
 import { openSketchEditor, rekeyBackground } from './sketch-editor.js';
 import * as store from './store.js';
@@ -184,6 +185,29 @@ export class App {
     if (id === 'tag-round') {
       return this.addShape('tag', { shape: 'round', w: 40, d: 40, h: 3, hole: 'top' }, { name: 'Chaveiro redondo', noTarget: true, color: '#1e88e5' });
     }
+    if (id === 'jar') {
+      try {
+        const pair = newId();
+        const body = await this.newShapePart('jar', { part: 'body', pair }, { name: 'Pote', color: '#1e88e5' });
+        const lid = await this.newShapePart('jar', { part: 'lid', pair }, { name: 'Tampa', color: '#f2994a' });
+        this.placeNew([body], null);
+        const b = worldBounds(body), l = worldBounds(lid);
+        lid.position[0] += b.max[0] + 8 - l.min[0];
+        lid.position[1] += (b.min[1] + b.max[1]) / 2 - (l.min[1] + l.max[1]) / 2;
+        lid.position[2] -= l.min[2];
+        const wasEmpty = this.doc.parts.length === 0;
+        this.doc.checkpoint();
+        this.doc.add([body, lid], { select: false });
+        this.doc.setSelection([body.id]);
+        if (wasEmpty) this.viewport.frame();
+        else this.viewport.frame([body, lid]);
+        toast('Pote e tampa criados. Mude diâmetro, parede ou rosca em um deles e o outro acompanha.', 'ok', 7000);
+      } catch (e) {
+        console.error(e);
+        toast(e.message || 'Não foi possível criar o pote.', 'error');
+      }
+      return null;
+    }
     if (id === 'name') {
       const answer = opts.text ? opts : await nameDialog(fontList());
       if (!answer) return null;
@@ -265,7 +289,9 @@ export class App {
     const b = unionBounds(parts.map(worldBounds));
     const w = b.max[0] - b.min[0], d = b.max[1] - b.min[1];
     const o = await repeatDialog({ w, d, bed: this.doc.bed });
-    if (!o || o.cols * o.rows < 2) return;
+    if (!o) return;
+    if (o.mode === 'circle') return this.repeatCircle(parts, o);
+    if (o.cols * o.rows < 2) return;
     this.doc.checkpoint();
     const created = [];
     let n = 1;
@@ -303,6 +329,116 @@ export class App {
       ab.min[1] < -this.doc.bed.d / 2 - 0.01 || ab.max[1] > this.doc.bed.d / 2 + 0.01;
     if (out) toast(`${n} no total. Atenção: parte das cópias passou da mesa — use "Centralizar" ou mova as peças. (Ctrl+Z desfaz)`, 'warn', 7000);
     else toast(`${n} no total${others.length ? '' : ', centralizados na mesa'}. Para desfazer: Ctrl+Z.`, 'ok', 5000);
+  }
+
+  /**
+   * Padrão circular: cópias em volta de um centro. O original fica no ângulo 0
+   * e o centro fica "raio" mm à esquerda dele (ou no centro da mesa).
+   */
+  repeatCircle(parts, o) {
+    const n = Math.max(2, Math.round(o.count));
+    const b = unionBounds(parts.map(worldBounds));
+    const cx0 = (b.min[0] + b.max[0]) / 2, cy0 = (b.min[1] + b.max[1]) / 2;
+    const center = o.around === 'bed' ? [0, 0] : [cx0 - o.radius, cy0];
+    const span = Math.min(360, Math.max(1, o.angle || 360));
+    const step = span >= 360 ? 360 / n : span / (n - 1);
+    this.doc.checkpoint();
+    const created = [];
+    const q = new THREE.Quaternion(), qz = new THREE.Quaternion(), eul = new THREE.Euler();
+    const Z = new THREE.Vector3(0, 0, 1);
+    for (let i = 1; i < n; i++) {
+      const a = step * i;
+      const ca = Math.cos((a * Math.PI) / 180), sa = Math.sin((a * Math.PI) / 180);
+      qz.setFromAxisAngle(Z, (a * Math.PI) / 180);
+      for (const p of parts) {
+        const cp = clonePart(p);
+        cp.id = newId();
+        cp.name = `${p.name.replace(/ \(\d+\)$/, '')} (${i + 1})`;
+        const dx = p.position[0] - center[0], dy = p.position[1] - center[1];
+        cp.position[0] = center[0] + dx * ca - dy * sa;
+        cp.position[1] = center[1] + dx * sa + dy * ca;
+        if (o.rotateCopies) {
+          eul.set(...p.rotation.map((r) => (r * Math.PI) / 180), 'XYZ');
+          q.setFromEuler(eul).premultiply(qz);
+          eul.setFromQuaternion(q, 'XYZ');
+          cp.rotation = [eul.x, eul.y, eul.z].map((r) => Math.round(((r * 180) / Math.PI) * 1000) / 1000);
+        }
+        created.push(cp);
+      }
+    }
+    this.doc.add(created, { select: false });
+    const all = [...parts, ...created];
+    this.doc.setSelection(all.map((p) => p.id));
+    this.viewport.frame(all);
+    toast(`${n} no total, em círculo. Para desfazer: Ctrl+Z.`, 'ok', 5000);
+  }
+
+  // --- cortar com plano ----------------------------------------------------------
+  async splitPart(part) {
+    if (!part) return;
+    const b = worldBounds(part);
+    const vp = this.viewport;
+    const o = await splitDialog({ bounds: b, onPreview: (axis, pos) => vp.showCutPlane(axis, pos, b) });
+    vp.showCutPlane(null);
+    if (!o) return;
+    const N = [[1, 0, 0], [0, 1, 0], [0, 0, 1]][o.axis];
+    const names = [['direita', 'esquerda'], ['trás', 'frente'], ['de cima', 'de baixo']][o.axis];
+    try {
+      const meshes = scope(() => {
+        const [pos, neg] = partManifold(part).splitByPlane(N, o.pos);
+        return [pos, neg].map((m) => (m.isEmpty() || m.volume() < 1e-3 ? null : fromManifold(m)));
+      });
+      const keep = o.keep === 'pos' ? [0] : o.keep === 'neg' ? [1] : [0, 1];
+      const created = [];
+      for (const i of keep) {
+        if (!meshes[i]) continue;
+        let md = meshes[i];
+        if (o.axis === 2 && i === 0 && o.flip && o.keep === 'both') {
+          // Vira a parte de cima: o corte fica apoiado na mesa (imprime sem suporte)
+          const p = new Float32Array(md.positions);
+          for (let k = 0; k < p.length; k += 3) { p[k + 1] = -p[k + 1]; p[k + 2] = -p[k + 2]; }
+          md = { positions: p, indices: md.indices };
+        }
+        const { mesh, center } = centerMesh(md);
+        created.push(makePart({
+          name: keep.length > 1 ? `${part.name} (${names[i]})` : part.name,
+          color: part.color, mesh, position: center,
+        }));
+      }
+      if (!created.length) throw new Error('O plano não corta a peça: mude a posição do corte.');
+      if (keep.length > 1 && created.length === 2) {
+        const [A, B] = created;
+        if (o.axis === 2) {
+          if (o.flip) {
+            const ab = worldBounds(A), bb = worldBounds(B);
+            A.position[0] += bb.max[0] + 6 - ab.min[0];
+            A.position[1] += (bb.min[1] + bb.max[1]) / 2 - (ab.min[1] + ab.max[1]) / 2;
+            A.position[2] -= ab.min[2] - bb.min[2];
+          } else {
+            A.position[2] += o.gap;
+          }
+        } else {
+          A.position[o.axis] += o.gap;
+        }
+      }
+      this.doc.checkpoint();
+      this.doc.replace([part.id], created);
+      toast(created.length > 1 ? 'Peça cortada em duas. Para desfazer: Ctrl+Z.' : 'Pedaço removido. Para desfazer: Ctrl+Z.', 'ok', 5000);
+    } catch (e) {
+      console.error(e);
+      toast(e.message || 'Não foi possível cortar a peça.', 'error', 6000);
+    }
+  }
+
+  // --- assistente de furo -----------------------------------------------------------
+  openHoles() {
+    const sel = this.selected().filter((p) => p.visible);
+    if (sel.length !== 1) {
+      toast(sel.length ? 'Selecione só uma peça: a que vai receber os furos.' : 'Primeiro clique na peça que vai receber os furos.', 'info', 5000);
+      return;
+    }
+    if (this.ui.join.active || this.ui.holes.active) return;
+    this.ui.openHoles(sel[0]);
   }
 
   /** "+ Usar minha fonte" no campo de fonte do texto. */
@@ -344,26 +480,53 @@ export class App {
   /** Muda parâmetros da forma (texto, cantos, furo...) e reconstrói a malha. */
   async updateParams(part, patch, { live = false } = {}) {
     const params = { ...part.params, ...patch };
+    SHAPES[part.kind]?.fix?.(params, patch, part.params);
     const seq = (this.regenSeq.get(part.id) || 0) + 1;
     this.regenSeq.set(part.id, seq);
     try {
       await prepareShape(part.kind, params);
       if (this.regenSeq.get(part.id) !== seq) return; // outra edição mais nova já está a caminho
+      document.body.classList.add('busy');
       const mesh = buildShapeMesh(part.kind, params);
+      // Peças ligadas (pote e tampa): as medidas em comum mudam juntas
+      const def = SHAPES[part.kind];
+      const linked = [];
+      const shared = def?.syncKeys ? Object.keys(patch).filter((k) => def.syncKeys.includes(k)) : [];
+      if (shared.length && part.params.pair) {
+        for (const o of this.doc.parts) {
+          if (o === part || o.kind !== part.kind || o.params?.pair !== part.params.pair) continue;
+          const op = { ...o.params };
+          for (const k of shared) op[k] = params[k];
+          linked.push({ part: o, params: op, mesh: buildShapeMesh(o.kind, op) });
+        }
+      }
       if (!live) this.doc.checkpoint();
       this.keepBottom(part, () => {
         part.params = params;
         part.mesh = mesh;
       });
+      for (const l of linked) {
+        this.keepBottom(l.part, () => {
+          l.part.params = l.params;
+          l.part.mesh = l.mesh;
+        });
+      }
       this.doc.emit('params');
     } catch (e) {
       if (this.regenSeq.get(part.id) !== seq) return;
       toast(e.message || 'Não foi possível atualizar a forma.', 'error');
       this.doc.emit('params');
+    } finally {
+      document.body.classList.remove('busy');
     }
   }
 
   setSize(part, axis, value, lock) {
+    if (SHAPES[part.kind]?.noScale) {
+      toast('Esta peça tem medidas padronizadas: mude a medida e o comprimento em "Ajustes da forma".', 'info', 5000);
+      this.doc.emit('transform');
+      return;
+    }
     const size = partSize(part);
     if (!(value > 0) || !(size[axis] > 0)) return;
     const factor = value / size[axis];
@@ -392,11 +555,15 @@ export class App {
       return;
     }
     if (def?.bakeSize && part.params) {
+      const size = partSize(part);
       const params = { ...part.params };
-      def.bakeSize.forEach((k, i) => { params[k] = Math.max(0.01, newSize[i]); });
+      def.bakeSize.forEach((k, i) => { if (k) params[k] = Math.max(0.01, newSize[i]); });
       part.mesh = buildShapeMesh(part.kind, params);
       part.params = params;
-      part.scale = part.scale.map((s) => (s < 0 ? -1 : 1));
+      part.scale = part.scale.map((s, i) => {
+        if (def.bakeSize[i]) return s < 0 ? -1 : 1;
+        return size[i] > 1e-9 ? s * (newSize[i] / size[i]) : s; // eixo sem parâmetro: continua com escala
+      });
     } else {
       const size = partSize(part);
       part.scale = part.scale.map((s, i) => (size[i] > 1e-9 ? s * (newSize[i] / size[i]) : s));
@@ -408,7 +575,14 @@ export class App {
     for (const part of this.selected()) {
       const def = SHAPES[part.kind];
       const stretched = part.scale.some((s) => Math.abs(Math.abs(s) - 1) > 1e-6);
-      if (def?.bakeSize && part.params && stretched) {
+      if (def?.noScale && stretched) {
+        this.keepBottom(part, () => { part.scale = part.scale.map((s) => (s < 0 ? -1 : 1)); });
+        toast('Parafusos, porcas e roscas não podem ser esticados (a rosca deixaria de servir). Mude a medida em "Ajustes da forma".', 'info', 6000);
+        continue;
+      }
+      // Só reconstrói se um eixo que vira parâmetro foi esticado (os outros continuam com escala)
+      const bakedStretched = def?.bakeSize && part.scale.some((s, i) => def.bakeSize[i] && Math.abs(Math.abs(s) - 1) > 1e-6);
+      if (part.params && bakedStretched) {
         try {
           this.applySize(part, partSize(part));
         } catch (e) {

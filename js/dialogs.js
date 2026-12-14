@@ -196,53 +196,183 @@ export function nameDialog(fonts) {
 }
 
 // ---------------------------------------------------------------------------
-/** Repetir peças em grade (linhas × colunas), por exemplo para encher a mesa de chaveiros. */
+/**
+ * Repetir peças: em grade (linhas × colunas, por exemplo para encher a mesa de
+ * chaveiros) ou em círculo (padrão circular).
+ */
 export function repeatDialog({ w, d, bed }) {
-  const o = { cols: 3, rows: 2, gap: 5, ...prefs.get('repeatOpts', {}) };
+  const o = {
+    mode: 'grid', cols: 3, rows: 2, gap: 5, count: 6, angle: 360, rotateCopies: true, around: 'self', radius: 0,
+    ...prefs.get('repeatOpts', {}),
+  };
+  const minRadius = (n) => {
+    const span = Math.min(360, Math.max(1, o.angle));
+    const step = ((span >= 360 ? 360 / n : span / Math.max(1, n - 1)) * Math.PI) / 180;
+    return Math.ceil(((Math.hypot(w, d) / 2 + 2) / Math.sin(Math.min(Math.PI / 2, step / 2))) * 2) / 2;
+  };
+  if (!(o.radius > 0)) o.radius = minRadius(o.count);
   return modal({
-    title: 'Repetir na mesa',
+    title: 'Repetir',
     build: (body, close) => {
-      const info = el('p', { class: 'muted small' });
-      const update = () => {
-        const tw = o.cols * w + (o.cols - 1) * o.gap;
-        const td = o.rows * d + (o.rows - 1) * o.gap;
-        const fits = tw <= bed.w && td <= bed.d;
-        info.className = fits ? 'muted small' : 'warn';
-        info.textContent = `${o.cols * o.rows} peças no total, ocupando ${fmt(tw, 1)} × ${fmt(td, 1)} mm` +
-          (fits ? ' — cabe na mesa.' : ` — passa do tamanho da mesa (${bed.w} × ${bed.d} mm).`);
+      const area = el('div');
+      const render = () => {
+        area.innerHTML = '';
+        const tabs = el('div', { class: 'segmented mb' },
+          ...[['grid', 'Linhas e colunas'], ['circle', 'Em círculo']].map(([v, label]) =>
+            el('button', { class: o.mode === v ? 'on' : '', 'aria-pressed': String(o.mode === v), onclick: () => { o.mode = v; render(); } }, label)
+          )
+        );
+        area.append(tabs);
+        if (o.mode === 'grid') renderGrid(); else renderCircle();
       };
-      const cols = numField({ value: o.cols, min: 1, max: 60, int: true, onCommit: (v) => { o.cols = v; update(); } });
-      const rows = numField({ value: o.rows, min: 1, max: 60, int: true, onCommit: (v) => { o.rows = v; update(); } });
-      const gap = numField({ value: o.gap, min: 0, step: 1, unit: 'mm', onCommit: (v) => { o.gap = v; update(); } });
-      const fill = () => {
-        const margin = 10;
-        o.cols = Math.max(1, Math.floor((bed.w - margin + o.gap) / (w + o.gap)));
-        o.rows = Math.max(1, Math.floor((bed.d - margin + o.gap) / (d + o.gap)));
-        cols.input.setValue(o.cols);
-        rows.input.setValue(o.rows);
+      const renderGrid = () => {
+        const info = el('p', { class: 'muted small' });
+        const update = () => {
+          const tw = o.cols * w + (o.cols - 1) * o.gap;
+          const td = o.rows * d + (o.rows - 1) * o.gap;
+          const fits = tw <= bed.w && td <= bed.d;
+          info.className = fits ? 'muted small' : 'warn';
+          info.textContent = `${o.cols * o.rows} peças no total, ocupando ${fmt(tw, 1)} × ${fmt(td, 1)} mm` +
+            (fits ? ' — cabe na mesa.' : ` — passa do tamanho da mesa (${bed.w} × ${bed.d} mm).`);
+        };
+        const cols = numField({ value: o.cols, min: 1, max: 60, int: true, onCommit: (v) => { o.cols = v; update(); } });
+        const rows = numField({ value: o.rows, min: 1, max: 60, int: true, onCommit: (v) => { o.rows = v; update(); } });
+        const gap = numField({ value: o.gap, min: 0, step: 1, unit: 'mm', onCommit: (v) => { o.gap = v; update(); } });
+        const fill = () => {
+          const margin = 10;
+          o.cols = Math.max(1, Math.floor((bed.w - margin + o.gap) / (w + o.gap)));
+          o.rows = Math.max(1, Math.floor((bed.d - margin + o.gap) / (d + o.gap)));
+          cols.input.setValue(o.cols);
+          rows.input.setValue(o.rows);
+          update();
+        };
+        area.append(
+          el('p', { class: 'modal-text' }, `Faz cópias lado a lado da seleção (${fmt(w, 1)} × ${fmt(d, 1)} mm) e centraliza tudo na mesa.`),
+          el('div', { class: 'grid3' },
+            el('label', { class: 'field' }, el('span', {}, 'Colunas'), cols),
+            el('label', { class: 'field' }, el('span', {}, 'Linhas'), rows),
+            el('label', { class: 'field' }, el('span', {}, 'Espaço entre'), gap)
+          ),
+          el('div', { class: 'chips mt' }, el('button', { class: 'chip-btn', onclick: fill }, 'Encher a mesa')),
+          info
+        );
         update();
       };
+      const renderCircle = () => {
+        const radius = numField({ value: o.radius, min: 0, step: 1, unit: 'mm', onCommit: (v) => { o.radius = v; } });
+        const count = numField({
+          value: o.count, min: 2, max: 360, int: true,
+          onCommit: (v) => { o.count = v; o.radius = Math.max(o.radius, minRadius(v)); radius.input.setValue(o.radius); },
+        });
+        const angle = numField({ value: o.angle, min: 1, max: 360, step: 15, unit: '°', onCommit: (v) => { o.angle = v; } });
+        const rot = el('input', { type: 'checkbox' });
+        rot.checked = o.rotateCopies;
+        rot.addEventListener('change', () => { o.rotateCopies = rot.checked; });
+        const around = el('select', {},
+          el('option', { value: 'self' }, 'Um ponto à esquerda da peça (a distância é o raio)'),
+          el('option', { value: 'bed' }, 'O centro da mesa')
+        );
+        around.value = o.around;
+        around.addEventListener('change', () => { o.around = around.value; });
+        area.append(
+          el('p', { class: 'modal-text' }, 'Faz cópias em volta de um centro, como os furos de uma flange ou as pétalas de uma flor.'),
+          el('div', { class: 'grid3' },
+            el('label', { class: 'field' }, el('span', {}, 'Quantidade'), count),
+            el('label', { class: 'field' }, el('span', {}, 'Raio'), radius),
+            el('label', { class: 'field', title: '360° = volta completa. Menos que isso = arco.' }, el('span', {}, 'Ângulo total'), angle)
+          ),
+          el('label', { class: 'field wide mt' }, el('span', {}, 'Girar em volta de'), around),
+          el('label', { class: 'check mt' }, rot, el('span', {}, 'Girar cada cópia junto (de frente para o centro)')),
+          el('div', { class: 'chips mt' }, el('button', { class: 'chip-btn', onclick: () => { o.radius = minRadius(o.count); radius.input.setValue(o.radius); } }, 'Raio para não encostar'))
+        );
+      };
+      render();
       body.append(
-        el('p', { class: 'modal-text' }, `Faz cópias lado a lado da seleção (${fmt(w, 1)} × ${fmt(d, 1)} mm) e centraliza tudo na mesa.`),
-        el('div', { class: 'grid3' },
-          el('label', { class: 'field' }, el('span', {}, 'Colunas'), cols),
-          el('label', { class: 'field' }, el('span', {}, 'Linhas'), rows),
-          el('label', { class: 'field' }, el('span', {}, 'Espaço entre'), gap)
-        ),
-        el('div', { class: 'chips mt' }, el('button', { class: 'chip-btn', onclick: fill }, 'Encher a mesa')),
-        info,
+        area,
         el('div', { class: 'modal-actions' },
           el('button', { class: 'btn', onclick: () => close(null) }, 'Cancelar'),
           el('button', {
             class: 'btn primary',
             onclick: () => {
-              prefs.set('repeatOpts', { cols: o.cols, rows: o.rows, gap: o.gap });
+              prefs.set('repeatOpts', { ...o });
               close({ ...o });
             },
           }, 'Criar cópias')
         )
       );
-      update();
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+/** Cortar uma peça com um plano (como "Dividir" dos programas de CAD). */
+export function splitDialog({ bounds, onPreview }) {
+  const o = { axis: 2, keep: 'both', flip: true, gap: 10, ...prefs.get('splitOpts', {}) };
+  const mid = (a) => Math.round(((bounds.min[a] + bounds.max[a]) / 2) * 10) / 10;
+  o.pos = mid(o.axis);
+  return modal({
+    title: 'Cortar peça',
+    cls: 'side',
+    build: (body, close) => {
+      const area = el('div');
+      const names = [['Direita', 'Esquerda'], ['Trás', 'Frente'], ['De cima', 'De baixo']];
+      const render = () => {
+        area.innerHTML = '';
+        const axisSel = el('select', {},
+          el('option', { value: '2' }, 'Horizontal (corta na altura Z)'),
+          el('option', { value: '0' }, 'Vertical, de lado (corta no X)'),
+          el('option', { value: '1' }, 'Vertical, de frente (corta no Y)')
+        );
+        axisSel.value = String(o.axis);
+        axisSel.addEventListener('change', () => { o.axis = +axisSel.value; o.pos = mid(o.axis); render(); });
+        const lo = bounds.min[o.axis], hi = bounds.max[o.axis];
+        const slider = el('input', { type: 'range', min: lo, max: hi, step: 0.1, value: o.pos, 'aria-label': 'Posição do corte' });
+        const pos = numField({
+          value: o.pos, step: 1, unit: 'mm',
+          onCommit: (v) => { o.pos = v; slider.value = v; onPreview?.(o.axis, o.pos); },
+        });
+        slider.addEventListener('input', () => { o.pos = Math.round(+slider.value * 10) / 10; pos.input.setValue(o.pos); onPreview?.(o.axis, o.pos); });
+        const keepSel = el('select', {},
+          el('option', { value: 'both' }, 'As duas partes (peças separadas)'),
+          el('option', { value: 'pos' }, `Só a parte: ${names[o.axis][0].toLowerCase()}`),
+          el('option', { value: 'neg' }, `Só a parte: ${names[o.axis][1].toLowerCase()}`)
+        );
+        keepSel.value = o.keep;
+        keepSel.addEventListener('change', () => { o.keep = keepSel.value; render(); });
+        const flip = el('input', { type: 'checkbox' });
+        flip.checked = o.flip;
+        flip.addEventListener('change', () => { o.flip = flip.checked; render(); });
+        const gap = numField({ value: o.gap, min: 0, step: 1, unit: 'mm', onCommit: (v) => { o.gap = v; } });
+        area.append(...[
+          el('p', { class: 'modal-text' }, 'O plano laranja mostra onde a peça vai ser cortada. Útil para imprimir peças altas em duas partes ou tirar um pedaço.'),
+          el('label', { class: 'field wide' }, el('span', {}, 'Direção do corte'), axisSel),
+          el('label', { class: 'field wide mt' }, el('span', {}, `Posição (de ${fmt(lo, 1)} a ${fmt(hi, 1)} mm)`), pos),
+          slider,
+          el('label', { class: 'field wide mt' }, el('span', {}, 'O que fica'), keepSel),
+          o.keep === 'both' && o.axis === 2
+            ? el('label', { class: 'check mt' }, flip, el('span', {}, 'Virar a parte de cima com o corte na mesa (imprime sem suporte)'))
+            : null,
+          o.keep === 'both' && !(o.axis === 2 && o.flip)
+            ? el('label', { class: 'field wide mt' }, el('span', {}, 'Afastar as partes'), gap)
+            : null,
+        ].filter(Boolean));
+        slider.classList.add('range-full');
+        onPreview?.(o.axis, o.pos);
+      };
+      render();
+      body.append(
+        area,
+        el('div', { class: 'modal-actions' },
+          el('button', { class: 'btn', onclick: () => close(null) }, 'Cancelar'),
+          el('button', {
+            class: 'btn primary',
+            onclick: () => {
+              prefs.set('splitOpts', { axis: o.axis, keep: o.keep, flip: o.flip, gap: o.gap });
+              close({ ...o });
+            },
+          }, 'Cortar')
+        )
+      );
     },
   });
 }
@@ -278,6 +408,21 @@ export function helpDialog() {
             el('p', {}, 'A espessura do logo/texto não importa: o programa ajusta para a altura escolhida. A prévia aparece na hora.')
           ),
           el('section', {},
+            el('h3', {}, 'Furos, roscas, parafusos e porcas'),
+            el('p', {}, 'Selecione a peça e clique em ', el('b', {}, 'Furo'), ' (ou ', k('H'), '). Escolha o tipo: simples, escareado, rebaixado, roscado, para inserto, porca embutida, autoatarraxante, ímã ou rasgo. Depois ', el('b', {}, 'clique na peça'), ' onde vai cada furo (em qualquer face) ou use "4 cantos" e "Em círculo".'),
+            el('p', {}, 'Na esquerda há parafusos, porcas, arruelas, barra e luva roscadas e o pote com tampa, todos com rosca de verdade. A ', el('b', {}, 'folga'), ' deixa a rosca encaixar depois de impressa. Para ver a rosca por dentro, ligue a ', el('b', {}, 'vista em corte'), ' (botão ao lado de "Enquadrar").')
+          ),
+          el('section', {},
+            el('h3', {}, 'Ferramentas de CAD'),
+            el('ul', {},
+              el('li', {}, el('b', {}, 'Cortar'), ': divide a peça com um plano (para imprimir em duas partes ou tirar um pedaço).'),
+              el('li', {}, el('b', {}, 'Repetir em círculo'), ': cópias em volta de um centro (padrão circular).'),
+              el('li', {}, el('b', {}, 'Oco'), ': caixa, cilindro e desenho viram potes e caixas com a parede que você escolher.'),
+              el('li', {}, el('b', {}, 'Torcer e afunilar'), ': no desenho com altura, para vasos e peças decorativas.'),
+              el('li', {}, el('b', {}, 'Volume e peso'), ': aparece embaixo das ações, em PLA, PETG ou ABS.')
+            )
+          ),
+          el('section', {},
             el('h3', {}, '3. Exporte para imprimir'),
             el('p', {}, el('b', {}, '3MF (multicor)'), ': cada cor vira uma parte do mesmo objeto — no fatiador, é só escolher o filamento de cada parte. ', el('b', {}, 'STL'), ': para impressão de uma cor ou fatiadores antigos.')
           ),
@@ -287,7 +432,7 @@ export function helpDialog() {
               el('li', {}, 'Botão esquerdo arrastando: girar a vista'),
               el('li', {}, 'Botão direito arrastando: arrastar a vista'),
               el('li', {}, 'Rodinha: zoom · Duplo clique numa peça: enquadrar'),
-              el('li', {}, k('M'), ' mover · ', k('G'), ' girar · ', k('E'), ' escala · ', k('U'), ' unir peças · ', k('D'), ' desenhar'),
+              el('li', {}, k('M'), ' mover · ', k('G'), ' girar · ', k('E'), ' escala · ', k('U'), ' unir peças · ', k('H'), ' furo · ', k('D'), ' desenhar'),
               el('li', {}, k('Setas'), ' mover 1 mm (', k('Shift'), ' = 10 mm) · ', k('PgUp'), '/', k('PgDn'), ' subir/descer'),
               el('li', {}, k('Ctrl+Z'), ' desfazer · ', k('Ctrl+Y'), ' refazer · ', k('Ctrl+D'), ' duplicar · ', k('Del'), ' excluir'),
               el('li', {}, k('Ctrl+S'), ' salvar projeto · ', k('F'), ' enquadrar · ', k('Esc'), ' cancelar/desmarcar')

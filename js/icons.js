@@ -55,6 +55,29 @@ export const ICONS = {
   circle: svg('<circle cx="12" cy="12" r="8"/>'),
   hole: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3.6" stroke-dasharray="2.2 2"/>'),
   repeat: svg('<rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/>'),
+  holeWizard: svg('<path d="M3 9h6l1.6 2.2V21M21 9h-6l-1.6 2.2V21M3 9v12h18V9"/><path d="M12 2v4.5m-2-2 2 2 2-2"/>'),
+  bolt: svg('<path d="M6.5 3h11l-1.2 4H7.7z"/><path d="M9.5 7v14h5V7"/><path d="m9.5 10 5 1.4M9.5 13.4l5 1.4M9.5 16.8l5 1.4"/>'),
+  nut: svg('<path d="M12 3 19.8 7.5v9L12 21l-7.8-4.5v-9z"/><circle cx="12" cy="12" r="3.6"/>'),
+  washer: svg('<ellipse cx="12" cy="10" rx="9" ry="4"/><ellipse cx="12" cy="10" rx="3.4" ry="1.4"/><path d="M3 10v3c0 2.2 4 4 9 4s9-1.8 9-4v-3"/>'),
+  threadRod: svg('<path d="M9 3v18M15 3v18"/><path d="m9 5 6 2M9 9l6 2m-6 2 6 2m-6 2 6 2"/>'),
+  sleeve: svg('<rect x="4.5" y="4" width="15" height="16" rx="2"/><path d="M10 4v16M14 4v16"/><path d="m10 7 4 1.5M10 11l4 1.5M10 15l4 1.5"/>'),
+  jar: svg('<rect x="6" y="3" width="12" height="4" rx="1"/><path d="M7 9h10v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M7 7v2M17 7v2M9.5 13h5"/>'),
+  cut: svg('<path d="M4 7.5 12 4l8 3.5v9L12 20l-8-3.5z"/><path d="M2 12.5 12 16l10-3.5" stroke-dasharray="2.2 1.8"/>'),
+  section: svg('<path d="M12 3a9 9 0 1 0 0 18z"/><path d="M12 3a9 9 0 0 1 0 18" stroke-dasharray="2 2"/><path d="M12 7h3M12 10.5h5M12 14h4.5M12 17.5h3"/>'),
+};
+
+/** Desenhos (corte lateral) de cada tipo de furo do assistente. */
+const hole = (body) => `<svg viewBox="0 0 96 40" aria-hidden="true"><rect x="8" y="8" width="80" height="28" rx="2" class="a-base"/>${body}</svg>`;
+export const HOLE_ART = {
+  simple: hole('<rect x="42" y="8" width="12" height="28" class="a-hole"/>'),
+  csk: hole('<path d="M32 8h32L54 18v18H42V18z" class="a-hole"/>'),
+  cbore: hole('<path d="M33 8h30v9h-9v19H42V17h-9z" class="a-hole"/>'),
+  tapped: hole('<path d="M42 8l3 3.5-3 3.5 3 3.5-3 3.5 3 3.5-3 3.5 3 3.5-3 3.5h12l-3-3.5 3-3.5-3-3.5 3-3.5-3-3.5 3-3.5-3-3.5 3-3.5z" class="a-hole"/>'),
+  insert: hole('<rect x="39" y="8" width="18" height="20" class="a-hole"/><rect x="40.5" y="9.5" width="15" height="15" class="a-tool"/><rect x="45.5" y="9.5" width="5" height="15" fill="#fff"/>'),
+  nut: hole('<rect x="33" y="8" width="30" height="9" class="a-hole"/><rect x="43" y="17" width="10" height="19" class="a-hole"/><rect x="34.5" y="9.5" width="27" height="6" class="a-tool"/>'),
+  self: hole('<path d="M45 8h6v22l-3 4-3-4z" class="a-hole"/>'),
+  magnet: hole('<rect x="29" y="8" width="38" height="9" class="a-hole"/><rect x="30.5" y="9.5" width="35" height="6" class="a-tool"/>'),
+  slot: `<svg viewBox="0 0 96 40" aria-hidden="true"><rect x="8" y="5" width="80" height="30" rx="3" class="a-base"/><path d="M36 14h24a6 6 0 0 1 0 12H36a6 6 0 0 1 0-12z" class="a-hole"/></svg>`,
 };
 
 /** Desenhos (corte lateral) que explicam cada modo de união. */

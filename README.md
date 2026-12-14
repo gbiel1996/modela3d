@@ -34,6 +34,47 @@ Clique em **Desenhar peça** (ou aperte `D`) para abrir a prancheta 2D, com grad
 - **Virar peça 3D**: **Dar altura** (placas, chaveiros, suportes), com borda **reta, chanfrada ou arredondada**; ou **Girar (torno)** em volta de um eixo (copos, vasos, pinos, botões).
 - A peça continua editável: dê **dois cliques** nela (ou use **Editar desenho**) para mudar o desenho depois.
 
+## Furos, roscas, parafusos e porcas
+
+### Assistente de furo
+
+Selecione a peça e clique em **Furo** (ou aperte `H`). Escolha o tipo, as medidas e **clique na peça** onde vai cada furo, em qualquer face: o furo entra reto na face clicada. Também há atalhos para **centro**, **4 cantos** e **furos em círculo**. O resultado aparece na hora e dá para desfazer com `Ctrl+Z`.
+
+| Tipo | Para que serve |
+|---|---|
+| **Simples** | Passar parafuso, pino ou eixo. Folga justa, normal ou folgada (ISO 273), ou diâmetro livre. |
+| **Escareado** | Parafuso de cabeça chata (ISO 10642): a cabeça fica rente à superfície. |
+| **Rebaixado** | Parafuso Allen (ISO 4762): a cabeça entra num degrau. |
+| **Roscado** | Rosca de verdade dentro do furo: métrica grossa e fina, polegada (UNC/UNF), gás (BSP) e trapezoidal. |
+| **Inserto** | Inserto metálico colocado a quente (medidas de insertos comuns, editáveis). |
+| **Porca embutida** | Encaixe sextavado por cima ou rasgo para a porca entrar pelo lado. |
+| **Autoatarraxante** | Furo-guia para o parafuso abrir a rosca no plástico. |
+| **Ímã** | Encaixe para ímã de neodímio (3×2 a 20×3 mm), aberto ou escondido dentro da peça (com a altura para pausar a impressão). |
+| **Rasgo** | Furo alongado para ajustar a posição, com comprimento e ângulo. |
+
+Opções: **passante** ou **cego** (com fundo), **chanfro na entrada** e **formato gota** (furo deitado que imprime sem suporte).
+
+### Fixadores e roscas prontos
+
+- **Parafuso**: M2 a M24, cabeça sextavada, Allen cilíndrica, abaulada, escareada, panela (fenda cruzada), recartilhada ou sem cabeça. Comprimento e parte roscada à escolha.
+- **Porca**: sextavada, fina (contraporca), quadrada, flangeada, cega (calota), borboleta, recartilhada e castelo. Com rosca modelada ou furo liso.
+- **Arruela**: lisa, larga e espaçador.
+- **Barra roscada** e **luva roscada** (rosca por dentro): todas as roscas do catálogo ou uma **personalizada** (diâmetro, passo, perfil métrico, Whitworth, trapezoidal, quadrado, redondo ou dente de serra, várias entradas, rosca esquerda).
+- **Pote com tampa**: pote e tampa rosqueáveis. Diâmetro, parede, passo e folga mudam juntos nas duas peças.
+
+A **folga para impressão** (justa, normal ou folgada) deixa a rosca encaixar depois de impressa. Para ver furos e roscas por dentro, use a **vista em corte**.
+
+## Ferramentas de CAD
+
+Ferramentas inspiradas no SolidWorks:
+
+- **Cortar com plano**: divide a peça em duas (com opção de virar a parte de cima para imprimir sem suporte) ou tira um pedaço.
+- **Repetir em círculo** (padrão circular), além de repetir em linhas e colunas.
+- **Oco (casca)**: caixa, cilindro e desenho viram potes e caixas, com a parede escolhida, abertos em cima ou fechados.
+- **Torcer e afunilar** a extrusão do desenho (vasos e peças decorativas).
+- **Vista em corte**: mostra o interior das peças, com o corte em laranja.
+- **Volume e peso**: volume e peso maciço em PLA, PETG ou ABS.
+
 ## Outros recursos
 
 - **Chaveiros prontos**: retangular, redondo e **chaveiro com nome** (o nome em letra cursiva com uma base que contorna as letras, com orelha e furo para a argola).
@@ -41,9 +82,9 @@ Clique em **Desenhar peça** (ou aperte `D`) para abrir a prancheta 2D, com grad
 - **Texto** com 10 fontes (cursivas, arredondadas, fortes), acentos (ç, ã, é…) e várias linhas. Também dá para usar a **fonte da própria marca** (.ttf ou .otf).
 - **Logos em SVG**: cada cor do logo pode virar uma peça separada (multicor); o fundo branco é ignorado automaticamente.
 - **Logos em imagem** (PNG/JPG): o programa transforma o contraste da imagem em relevo, com prévia e ajuste de sensibilidade.
-- **Formas**: caixa (com cantos arredondados), cilindro, cone, esfera, argola, rosca, coração, estrela e polígono.
+- **Formas**: caixa (com cantos arredondados), cilindro, cone, esfera, argola, rosquinha, coração, estrela e polígono.
 - **Importar STL** de outros programas.
-- **Repetir na mesa**: faz cópias em linhas e colunas, com botão **Encher a mesa** para produzir vários chaveiros de uma vez.
+- **Repetir na mesa**: faz cópias em linhas e colunas, com botão **Encher a mesa** para produzir vários chaveiros de uma vez, ou em círculo.
 - **Mover, girar e esticar** com setas na tela ou digitando as medidas; encaixe de 1 mm e 15°.
 - **Mesas de impressora**: Bambu Lab A1 / A1 mini / P1 / X1, Ender 3, Prusa MK3/MK4 e outras.
 - **Desfazer/refazer**, salvamento automático no navegador e arquivo de projeto (`.modela3d`).
@@ -70,6 +111,7 @@ Os arquivos saem sempre como sólidos fechados (sem furos na malha), prontos par
 |---|---|
 | Mover / Girar / Esticar | `M` / `G` / `E` |
 | Unir peças | `U` |
+| Assistente de furo | `H` |
 | Desenhar peça | `D` |
 | No desenho: Selecionar / Linha / Curva / Retângulo / Círculo / Polígono / Furo | `V` / `L` / `C` / `R` / `O` / `P` / `H` |
 | Mover 1 mm (10 mm com Shift) | setas do teclado |
@@ -90,12 +132,14 @@ Site estático, sem etapa de compilação: HTML, CSS e JavaScript (módulos ES).
 |---|---|
 | `js/kernel.js` | Ponte com o [Manifold](https://github.com/elalish/manifold) (operações booleanas robustas que sempre geram sólidos fechados). |
 | `js/join.js` | **Unir peças**: alto relevo, faceado, relevo negativo, vazado e base contornada. |
+| `js/threads.js` | Roscas (hélice varrida + núcleo) e fixadores: parafusos, porcas, arruelas, barra/luva roscada e pote com tampa, com tabelas ISO/DIN. |
+| `js/holes.js`, `js/hole-panel.js` | **Assistente de furo**: geometria de cada tipo de furo e o painel. |
 | `js/shapes.js` | Formas paramétricas, texto e fontes ([opentype.js](https://github.com/opentypejs/opentype.js), fontes do [Fontsource](https://fontsource.org)). |
 | `js/sketch.js`, `js/sketch-editor.js` | **Desenhar peça**: prancheta 2D e transformação do desenho em sólido (dar altura, bordas, girar). |
 | `js/importers.js` | Importação de SVG, imagem e STL. |
 | `js/exporters.js` | Exportação STL, 3MF multicor e arquivo de projeto. |
 | `js/viewport.js` | Área 3D com [three.js](https://threejs.org): mesa, seleção e setas de mover/girar. |
-| `js/app.js`, `js/ui.js`, `js/panels.js`, `js/join-panel.js`, `js/dialogs.js` | Interface e ações. |
+| `js/app.js`, `js/ui.js`, `js/panels.js`, `js/join-panel.js`, `js/dialogs.js` | Interface e ações (inclui cortar com plano e repetir em círculo). |
 
 Para desenvolver, rode `Abrir-Modela3D.bat` (ou qualquer servidor estático) e edite os arquivos; basta recarregar a página.
 

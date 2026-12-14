@@ -237,6 +237,25 @@ export function unionBounds(list) {
   return { min, max };
 }
 
+const volCache = new WeakMap();
+/** Volume (mm³) de uma malha fechada, pelo teorema da divergência. Em cache. */
+export function meshVolume(md) {
+  let v = volCache.get(md);
+  if (v === undefined) {
+    const p = md.positions, t = md.indices;
+    v = 0;
+    for (let i = 0; i < t.length; i += 3) {
+      const a = t[i] * 3, b = t[i + 1] * 3, c = t[i + 2] * 3;
+      v += p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1])
+        - p[a + 1] * (p[b] * p[c + 2] - p[b + 2] * p[c])
+        + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c]);
+    }
+    v = Math.abs(v / 6);
+    volCache.set(md, v);
+  }
+  return v;
+}
+
 export function triangleCount(md) {
   return md.indices.length / 3;
 }

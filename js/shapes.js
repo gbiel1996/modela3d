@@ -2,7 +2,11 @@
 // Cada forma sabe se construir a partir dos seus parâmetros, em milímetros.
 import * as opentype from 'opentype';
 import { Manifold, CrossSection, newCS, scope, fromManifold, centerMesh } from './kernel.js';
-import { SKETCH_DEFAULTS, buildSketch } from './sketch.js';
+import { SKETCH_DEFAULTS, buildSketch, isShaped } from './sketch.js';
+import {
+  METRIC_OPTIONS, BOLT_HEADS, NUT_TYPES, WASHER_TYPES, FIT_OPTIONS, PROFILE_OPTIONS, JAR_SYNC,
+  threadOptions, threadSummary, buildBolt, buildNut, buildWasher, buildThreadPart, buildJar, METRIC, THREADS,
+} from './threads.js';
 
 // ---------------------------------------------------------------------------
 // Fontes
@@ -230,23 +234,52 @@ function tagCS(p) {
 // ---------------------------------------------------------------------------
 // Catálogo de formas
 // fields: parâmetros editáveis no painel. bakeSize: parâmetros que acompanham
-// as medidas (largura/profundidade/altura) em vez de usar escala.
+// as medidas (largura/profundidade/altura) em vez de usar escala (null = esse eixo usa escala).
 // ---------------------------------------------------------------------------
 const SEG = { k: 'seg', label: 'Suavidade (lados)', min: 3, max: 256, step: 8, int: true };
+const SHELL = { k: 'shell', label: 'Oco: parede (0 = maciço)', unit: 'mm', min: 0, step: 0.4 };
+const OPEN = {
+  k: 'open', label: 'Tampa do oco', type: 'select', showIf: (p) => p.shell > 0,
+  options: [['top', 'Aberto em cima (pote, caixa)'], ['closed', 'Fechado (oco por dentro)']],
+};
+const HAND_OPTIONS = [['right', 'Direita (normal)'], ['left', 'Esquerda']];
+const FIT = { k: 'fit', label: 'Folga para impressão', type: 'select', options: FIT_OPTIONS };
+const HAND = { k: 'hand', label: 'Sentido da rosca', type: 'select', options: HAND_OPTIONS };
+
+/** Tira o miolo de uma forma extrudada (casca), deixando parede, fundo e (se fechada) topo. */
+function hollow(outer, innerCS, h, t, open) {
+  if (!(t > 0)) return outer;
+  if (!innerCS || innerCS.isEmpty()) throw new Error('A parede ficou mais grossa que a peça. Diminua a espessura do oco.');
+  const z1 = open === 'closed' ? h - t : h + 1;
+  if (z1 - t < 0.2) throw new Error('A parede ficou mais grossa que a altura da peça. Diminua a espessura do oco.');
+  return outer.subtract(innerCS.extrude(z1 - t).translate([0, 0, t]));
+}
 
 export const SHAPES = {
   box: {
     label: 'Caixa',
-    defaults: { w: 20, d: 20, h: 20, r: 0 },
+    defaults: { w: 20, d: 20, h: 20, r: 0, shell: 0, open: 'top' },
     bakeSize: ['w', 'd', 'h'],
-    fields: [{ k: 'r', label: 'Arredondar cantos', unit: 'mm', min: 0, step: 0.5 }],
-    build: (p) => (p.r > 0 ? roundedRectCS(p.w, p.d, p.r).extrude(p.h) : Manifold.cube([p.w, p.d, p.h], true)),
+    fields: [{ k: 'r', label: 'Arredondar cantos', unit: 'mm', min: 0, step: 0.5 }, SHELL, OPEN],
+    build: (p) => {
+      const outer = roundedRectCS(p.w, p.d, p.r).extrude(p.h);
+      if (!(p.shell > 0)) return outer;
+      const t = p.shell;
+      const inner = p.w - 2 * t > 0.2 && p.d - 2 * t > 0.2 ? roundedRectCS(p.w - 2 * t, p.d - 2 * t, Math.max(0, p.r - t)) : null;
+      return hollow(outer, inner, p.h, t, p.open);
+    },
   },
   cylinder: {
     label: 'Cilindro',
-    defaults: { d: 20, h: 20, seg: 64 },
-    fields: [SEG],
-    build: (p) => Manifold.cylinder(p.h, p.d / 2, p.d / 2, p.seg, true),
+    defaults: { d: 20, h: 20, seg: 64, shell: 0, open: 'top' },
+    bakeSize: [null, null, 'h'],
+    fields: [SEG, SHELL, OPEN],
+    build: (p) => {
+      const outer = Manifold.cylinder(p.h, p.d / 2, p.d / 2, p.seg);
+      if (!(p.shell > 0)) return outer;
+      const ri = p.d / 2 - p.shell;
+      return hollow(outer, ri > 0.1 ? CrossSection.circle(ri, p.seg) : null, p.h, p.shell, p.open);
+    },
   },
   cone: {
     label: 'Cone',
@@ -261,7 +294,7 @@ export const SHAPES = {
     build: (p) => Manifold.sphere(p.d / 2, p.seg),
   },
   torus: {
-    label: 'Rosca',
+    label: 'Rosquinha',
     defaults: { D: 30, t: 6, seg: 64 },
     fields: [{ k: 't', label: 'Grossura do anel', unit: 'mm', min: 0.2, step: 0.5 }, SEG],
     build: (p) => {
@@ -343,17 +376,119 @@ export const SHAPES = {
     fields: [
       { k: 'h', label: 'Altura (espessura)', unit: 'mm', min: 0.1, step: 0.5, showIf: (p) => p.mode !== 'revolve' },
       {
-        k: 'edge', label: 'Borda', type: 'select', showIf: (p) => p.mode !== 'revolve',
+        k: 'edge', label: 'Borda', type: 'select', showIf: (p) => p.mode !== 'revolve' && !isShaped(p),
         options: [['none', 'Reta'], ['chamfer', 'Chanfrada'], ['round', 'Arredondada']],
       },
-      { k: 'edgeSize', label: 'Tamanho da borda', unit: 'mm', min: 0.1, step: 0.2, showIf: (p) => p.mode !== 'revolve' && p.edge !== 'none' },
+      { k: 'edgeSize', label: 'Tamanho da borda', unit: 'mm', min: 0.1, step: 0.2, showIf: (p) => p.mode !== 'revolve' && !isShaped(p) && p.edge !== 'none' },
       {
-        k: 'edgeWhere', label: 'Onde fica a borda', type: 'select', showIf: (p) => p.mode !== 'revolve' && p.edge !== 'none',
+        k: 'edgeWhere', label: 'Onde fica a borda', type: 'select', showIf: (p) => p.mode !== 'revolve' && !isShaped(p) && p.edge !== 'none',
         options: [['top', 'Só em cima'], ['both', 'Em cima e embaixo']],
       },
       { k: 'angle', label: 'Ângulo do giro', unit: '°', min: 1, max: 360, step: 15, showIf: (p) => p.mode === 'revolve' },
+      { k: 'twist', label: 'Torcer ao subir', unit: '°', step: 15, showIf: (p) => p.mode !== 'revolve' },
+      { k: 'taper', label: 'Topo (afunilar ou abrir)', unit: '%', min: 0, max: 400, step: 10, showIf: (p) => p.mode !== 'revolve' },
+      { ...SHELL, showIf: (p) => p.mode !== 'revolve' },
+      { ...OPEN, showIf: (p) => p.mode !== 'revolve' && p.shell > 0 },
     ],
     build: (p) => buildSketch(p),
+  },
+
+  // --- fixadores e roscas -----------------------------------------------------
+  bolt: {
+    label: 'Parafuso',
+    noScale: true,
+    defaults: { size: 'M5', head: 'socket', len: 20, threadLen: 0, fit: 'normal', hand: 'right' },
+    fields: [
+      { k: 'size', label: 'Medida', type: 'select', options: METRIC_OPTIONS },
+      { k: 'head', label: 'Cabeça', type: 'select', options: BOLT_HEADS },
+      { k: 'len', label: 'Comprimento (sem a cabeça)', unit: 'mm', min: 2, step: 1 },
+      { k: 'threadLen', label: 'Parte roscada (0 = toda)', unit: 'mm', min: 0, step: 1, showIf: (p) => p.head !== 'set' },
+      FIT, HAND,
+    ],
+    info: (p) => `Rosca ${threadSummary({ thread: p.size })}. A cabeça fica embaixo, na mesa: é a melhor posição para imprimir.`,
+    build: (p) => buildBolt(p),
+  },
+  nut: {
+    label: 'Porca',
+    noScale: true,
+    defaults: { size: 'M5', type: 'hex', threaded: 'thread', fit: 'normal', hand: 'right' },
+    fields: [
+      { k: 'size', label: 'Medida', type: 'select', options: METRIC_OPTIONS },
+      { k: 'type', label: 'Tipo', type: 'select', options: NUT_TYPES },
+      {
+        k: 'threaded', label: 'Por dentro', type: 'select',
+        options: [['thread', 'Com rosca modelada'], ['plain', 'Furo liso (o parafuso abre a rosca)']],
+      },
+      FIT, { ...HAND, showIf: (p) => p.threaded !== 'plain' },
+    ],
+    info: (p) => {
+      const M = METRIC[p.size];
+      return `Rosca ${threadSummary({ thread: p.size })}${M ? ` · chave ${String(M.s).replace('.', ',')} mm` : ''}.`;
+    },
+    build: (p) => buildNut(p),
+  },
+  washer: {
+    label: 'Arruela',
+    noScale: true,
+    defaults: { size: 'M5', type: 'flat', h: 5, outer: 0, fit: 'normal' },
+    fields: [
+      { k: 'size', label: 'Para parafuso', type: 'select', options: METRIC_OPTIONS },
+      { k: 'type', label: 'Tipo', type: 'select', options: WASHER_TYPES },
+      { k: 'h', label: 'Altura', unit: 'mm', min: 0.2, step: 1, showIf: (p) => p.type === 'spacer' },
+      { k: 'outer', label: 'Diâmetro externo (0 = padrão)', unit: 'mm', min: 0, step: 1, showIf: (p) => p.type === 'spacer' },
+      FIT,
+    ],
+    build: (p) => buildWasher(p),
+  },
+  thread: {
+    label: 'Rosca',
+    noScale: true,
+    defaults: {
+      form: 'rod', thread: 'M8', D: 8, P: 1.25, starts: 1, profile: 'iso', hand: 'right', len: 30,
+      fit: 'normal', outer: 0, outerShape: 'round',
+    },
+    fields: [
+      { k: 'form', label: 'Peça', type: 'select', options: [['rod', 'Barra roscada (rosca por fora)'], ['sleeve', 'Luva / bucha (rosca por dentro)']] },
+      { k: 'thread', label: 'Rosca', type: 'select', options: threadOptions(true) },
+      { k: 'D', label: 'Diâmetro maior', unit: 'mm', min: 0.8, step: 1, showIf: (p) => p.thread === 'custom' },
+      { k: 'P', label: 'Passo', unit: 'mm', min: 0.2, step: 0.25, showIf: (p) => p.thread === 'custom' },
+      { k: 'profile', label: 'Perfil do dente', type: 'select', options: PROFILE_OPTIONS, showIf: (p) => p.thread === 'custom' },
+      { k: 'starts', label: 'Entradas', min: 1, max: 8, step: 1, int: true, showIf: (p) => p.thread === 'custom' },
+      { k: 'len', label: 'Comprimento', unit: 'mm', min: 1, step: 1 },
+      { k: 'outerShape', label: 'Lado de fora', type: 'select', options: [['round', 'Redondo'], ['hex', 'Sextavado']], showIf: (p) => p.form === 'sleeve' },
+      { k: 'outer', label: 'Medida de fora (0 = automática)', unit: 'mm', min: 0, step: 1, showIf: (p) => p.form === 'sleeve' },
+      FIT, HAND,
+    ],
+    info: (p) => `${threadSummary(p)}.`,
+    chip: (p) => (p.form === 'sleeve' ? 'Luva roscada' : 'Barra roscada'),
+    // Ao passar para "Personalizada", começa com as medidas da rosca que estava escolhida
+    fix: (p, patch, old) => {
+      if (patch.thread === 'custom' && old.thread !== 'custom' && THREADS[old.thread]) {
+        const t = THREADS[old.thread];
+        Object.assign(p, { D: t.D, P: Math.round(t.P * 1000) / 1000, starts: t.starts, profile: t.profile });
+      }
+    },
+    build: (p) => buildThreadPart(p),
+  },
+  jar: {
+    label: 'Pote',
+    noScale: true,
+    syncKeys: JAR_SYNC,
+    defaults: { part: 'body', D: 50, H: 40, wall: 2, P: 3, starts: 1, fit: 'normal', grip: 'knurl', neck: 0 },
+    fields: [
+      { k: 'D', label: 'Diâmetro externo', unit: 'mm', min: 16, step: 1 },
+      { k: 'H', label: 'Altura do pote', unit: 'mm', min: 10, step: 1, showIf: (p) => p.part !== 'lid' },
+      { k: 'wall', label: 'Parede', unit: 'mm', min: 0.8, step: 0.2 },
+      { k: 'P', label: 'Passo da rosca', unit: 'mm', min: 1, step: 0.5 },
+      { k: 'starts', label: 'Entradas da rosca', min: 1, max: 6, step: 1, int: true },
+      { k: 'grip', label: 'Lado da tampa', type: 'select', options: [['knurl', 'Com estrias (firme)'], ['smooth', 'Liso']], showIf: (p) => p.part === 'lid' },
+      FIT,
+    ],
+    info: (p) => (p.part === 'lid'
+      ? 'Imprima a tampa assim, com o topo na mesa. Diâmetro, parede, rosca e folga mudam junto no pote.'
+      : 'Diâmetro, parede, rosca e folga mudam junto na tampa. Com 2 ou mais entradas, fecha com menos voltas.'),
+    chip: (p) => (p.part === 'lid' ? 'Tampa' : 'Pote'),
+    build: (p) => buildJar(p),
   },
 };
 
