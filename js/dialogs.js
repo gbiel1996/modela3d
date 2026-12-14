@@ -409,7 +409,8 @@ export function helpDialog() {
           ),
           el('section', {},
             el('h3', {}, 'Furos, roscas, parafusos e porcas'),
-            el('p', {}, 'Selecione a peça e clique em ', el('b', {}, 'Furo'), ' (ou ', k('H'), '). Escolha o tipo: simples, escareado, rebaixado, roscado, para inserto, porca embutida, autoatarraxante, ímã ou rasgo. Depois ', el('b', {}, 'clique na peça'), ' onde vai cada furo (em qualquer face) ou use "4 cantos" e "Em círculo".'),
+            el('p', {}, 'Selecione a peça e clique em ', el('b', {}, 'Furo'), ' (ou ', k('H'), '). Escolha o tipo (simples, escareado, rebaixado, inserto, porca, autoatarraxante, ímã, rasgo ou rolamento), o ', el('b', {}, 'tipo de rosca e a medida'), ' e se o furo leva ', el('b', {}, 'rosca ou não'), '. Depois ', el('b', {}, 'clique na peça'), ' onde vai cada furo (em qualquer face) ou use "4 cantos" e "Em círculo".'),
+            el('p', {}, 'Também dá para pôr um parafuso atravessando a peça e usar ', el('b', {}, 'Unir peças → Furar'), ': você escolhe se o furo leva rosca, e a cabeça ganha rebaixo.'),
             el('p', {}, 'Na esquerda há parafusos, porcas, arruelas, barra e luva roscadas e o pote com tampa, todos com rosca de verdade. A ', el('b', {}, 'folga'), ' deixa a rosca encaixar depois de impressa. Para ver a rosca por dentro, ligue a ', el('b', {}, 'vista em corte'), ' (botão ao lado de "Enquadrar").')
           ),
           el('section', {},

@@ -25,6 +25,7 @@ export const PROFILES = {
   square: { label: 'Quadrada', a1: 0, a2: 0, wc: 0.5, hExt: 0.5, hInt: 0.5 },
   round: { label: 'Redonda (pote e tampa)', a1: 40, a2: 40, wc: 0.22, hExt: 0.38, hInt: 0.38, round: true },
   buttress: { label: 'Dente de serra', a1: 30, a2: 3, wc: 0.15, hExt: 0.7, hInt: 0.7 },
+  wood: { label: 'Para madeira / plástico (fio cortante)', a1: 30, a2: 30, wc: 0.06, hExt: 0.42, hInt: 0.42 },
 };
 
 export const PROFILE_OPTIONS = Object.entries(PROFILES).map(([k, v]) => [k, v.label]);
@@ -47,7 +48,7 @@ const tpi = (n) => INCH / n;
 
 const GROUPS = [
   {
-    label: 'Métrica grossa (ISO)', profile: 'iso',
+    std: 'mc', label: 'Métrica grossa (ISO)', profile: 'iso',
     items: [
       ['M1.6', 'M1,6', 1.6, 0.35], ['M2', 'M2', 2, 0.4], ['M2.5', 'M2,5', 2.5, 0.45], ['M3', 'M3', 3, 0.5],
       ['M4', 'M4', 4, 0.7], ['M5', 'M5', 5, 0.8], ['M6', 'M6', 6, 1], ['M8', 'M8', 8, 1.25],
@@ -57,7 +58,7 @@ const GROUPS = [
     ],
   },
   {
-    label: 'Métrica fina (ISO)', profile: 'iso',
+    std: 'mf', label: 'Métrica fina (ISO)', profile: 'iso',
     items: [
       ['M6x0.75', 'M6 × 0,75', 6, 0.75], ['M8x1', 'M8 × 1', 8, 1], ['M10x1', 'M10 × 1', 10, 1],
       ['M10x1.25', 'M10 × 1,25', 10, 1.25], ['M12x1.25', 'M12 × 1,25', 12, 1.25], ['M12x1.5', 'M12 × 1,5', 12, 1.5],
@@ -67,7 +68,7 @@ const GROUPS = [
     ],
   },
   {
-    label: 'Polegada grossa (UNC)', profile: 'iso',
+    std: 'unc', label: 'Polegada grossa (UNC)', profile: 'iso',
     items: [
       ['UNC4', 'nº 4-40 UNC', 2.845, tpi(40)], ['UNC6', 'nº 6-32 UNC', 3.505, tpi(32)], ['UNC8', 'nº 8-32 UNC', 4.166, tpi(32)],
       ['UNC10', 'nº 10-24 UNC', 4.826, tpi(24)], ['UNC1/4', '1/4"-20 UNC (câmera e tripé)', 6.35, tpi(20)],
@@ -77,14 +78,14 @@ const GROUPS = [
     ],
   },
   {
-    label: 'Polegada fina (UNF)', profile: 'iso',
+    std: 'unf', label: 'Polegada fina (UNF)', profile: 'iso',
     items: [
       ['UNF10', 'nº 10-32 UNF', 4.826, tpi(32)], ['UNF1/4', '1/4"-28 UNF', 6.35, tpi(28)], ['UNF5/16', '5/16"-24 UNF', 7.938, tpi(24)],
       ['UNF3/8', '3/8"-24 UNF', 9.525, tpi(24)], ['UNF7/16', '7/16"-20 UNF', 11.113, tpi(20)], ['UNF1/2', '1/2"-20 UNF', 12.7, tpi(20)],
     ],
   },
   {
-    label: 'Gás BSP (G) — canos e conexões', profile: 'bsp',
+    std: 'bsp', label: 'Gás BSP (G) — canos e conexões', profile: 'bsp',
     items: [
       ['G1/8', 'G 1/8"', 9.728, tpi(28)], ['G1/4', 'G 1/4"', 13.157, tpi(19)], ['G3/8', 'G 3/8"', 16.662, tpi(19)],
       ['G1/2', 'G 1/2"', 20.955, tpi(14)], ['G3/4', 'G 3/4"', 26.441, tpi(14)], ['G1', 'G 1"', 33.249, tpi(11)],
@@ -92,7 +93,7 @@ const GROUPS = [
     ],
   },
   {
-    label: 'Trapezoidal (Tr) — fusos', profile: 'trap',
+    std: 'tr', label: 'Trapezoidal (Tr) — fusos', profile: 'trap',
     items: [
       ['Tr8x1.5', 'Tr8 × 1,5', 8, 1.5], ['Tr8x2', 'Tr8 × 2', 8, 2], ['Tr8x8', 'Tr8 × 8 (4 entradas, fuso de impressora)', 8, 2, 4],
       ['Tr10x2', 'Tr10 × 2', 10, 2], ['Tr12x3', 'Tr12 × 3', 12, 3], ['Tr14x3', 'Tr14 × 3', 14, 3],
@@ -105,8 +106,64 @@ const GROUPS = [
 export const THREADS = {};
 for (const g of GROUPS) {
   for (const [id, label, D, P, starts] of g.items) {
-    THREADS[id] = { id, label, D, P, starts: starts || 1, profile: g.profile, group: g.label };
+    THREADS[id] = { id, label, D, P, starts: starts || 1, profile: g.profile, group: g.label, std: g.std };
   }
+}
+
+/** Tipos de rosca (o primeiro campo: depois escolhe a medida dentro do tipo). */
+export const THREAD_STDS = [
+  ['mc', 'Métrica grossa (ISO) — a comum'],
+  ['mf', 'Métrica fina (ISO)'],
+  ['unc', 'Polegada grossa (UNC)'],
+  ['unf', 'Polegada fina (UNF)'],
+  ['bsp', 'Gás BSP (G) — canos e conexões'],
+  ['tr', 'Trapezoidal (Tr) — fusos'],
+  ['custom', 'Personalizada (digite as medidas)'],
+];
+
+/** Medidas de um tipo de rosca, para o segundo campo. */
+export function threadSizeOptions(std) {
+  const g = GROUPS.find((x) => x.std === std) || GROUPS[0];
+  return g.items.map(([id, label]) => [id, label]);
+}
+
+/** Tipo de rosca de uma medida do catálogo (M8 → métrica grossa). */
+export const stdOfThread = (id) => THREADS[id]?.std || (id === 'custom' ? 'custom' : 'mc');
+
+/**
+ * Rosca escolhida em campos "tipo de rosca" (std) + "medida" (key). Com std
+ * "custom" usa D, P, profile e starts digitados.
+ */
+export function specOf(p, key = 'size') {
+  const std = p.std || stdOfThread(p[key]);
+  if (std === 'custom' || p[key] === 'custom') {
+    return {
+      id: 'custom', label: 'Personalizada', std: 'custom',
+      D: Math.max(0.8, p.D || 8), P: Math.max(0.2, p.P || 1.25),
+      starts: clamp(Math.round(p.starts || 1), 1, 8), profile: PROFILES[p.profile] ? p.profile : 'iso',
+      hand: p.hand || 'right',
+    };
+  }
+  let t = THREADS[p[key]];
+  if (!t || t.std !== std) t = THREADS[threadSizeOptions(std)[0][0]];
+  return { ...t, hand: p.hand || 'right' };
+}
+
+/** Quando o tipo de rosca muda, escolhe a medida mais parecida no tipo novo. */
+export function fixThreadStd(p, patch, old, key = 'size') {
+  if (!('std' in patch) || patch.std === old.std) return;
+  if (p.std === 'custom') {
+    const t = THREADS[old[key]];
+    if (t) Object.assign(p, { D: t.D, P: Math.round(t.P * 1000) / 1000, starts: t.starts, profile: t.profile });
+    return;
+  }
+  const D = old.std === 'custom' ? old.D : THREADS[old[key]]?.D ?? 8;
+  let best = null, bd = Infinity;
+  for (const [id] of threadSizeOptions(p.std)) {
+    const d = Math.abs(Math.log(THREADS[id].D / D));
+    if (d < bd) { bd = d; best = id; }
+  }
+  p[key] = best;
 }
 
 /** Opções do campo "Rosca" (com grupos). */
@@ -116,17 +173,9 @@ export function threadOptions(withCustom = true) {
   return list;
 }
 
-/** Rosca escolhida nos parâmetros: do catálogo ou personalizada. */
+/** Rosca escolhida nos parâmetros da barra/luva (campo "thread"). */
 export function threadSpec(p) {
-  if (p.thread && p.thread !== 'custom' && THREADS[p.thread]) {
-    return { ...THREADS[p.thread], hand: p.hand || 'right' };
-  }
-  return {
-    id: 'custom', label: 'Personalizada',
-    D: Math.max(0.8, p.D || 8), P: Math.max(0.2, p.P || 1.25),
-    starts: clamp(Math.round(p.starts || 1), 1, 8), profile: PROFILES[p.profile] ? p.profile : 'iso',
-    hand: p.hand || 'right',
-  };
+  return specOf(p, 'thread');
 }
 
 // ---------------------------------------------------------------------------
@@ -166,6 +215,37 @@ export const METRIC_OPTIONS = MROWS.map((r) => [r[0], r[0].replace('.', ',')]);
 export function metricThread(size, hand = 'right') {
   const t = THREADS[size] || THREADS.M3;
   return { ...t, hand };
+}
+
+/**
+ * Medidas de cabeça, porca, arruela e furos para qualquer rosca: as da tabela
+ * para as métricas grossas; para as outras, as da métrica mais próxima,
+ * proporcionais ao diâmetro.
+ */
+export function fastenerDims(spec) {
+  if (spec?.id && METRIC[spec.id]) return METRIC[spec.id];
+  const D = spec?.D || 3;
+  let row = MROWS[0], bd = Infinity;
+  for (const r of MROWS) {
+    const d = Math.abs(Math.log(r[1] / D));
+    if (d < bd) { bd = d; row = r; }
+  }
+  const base = METRIC[row[0]];
+  const k = D / base.d;
+  const out = { id: null, d: D, P: spec?.P || base.P };
+  for (const [key, v] of Object.entries(base)) {
+    if (key === 'id' || key === 'd' || key === 'P') continue;
+    out[key] = Array.isArray(v) ? v.map((x) => x * k) : v * k;
+  }
+  return out;
+}
+
+/** Furo de passagem (sem rosca) para o parafuso: 0 justo, 1 normal, 2 folgado (ISO 273). */
+export function clearanceDia(spec, cls = 1) {
+  const i = clamp(Math.round(cls), 0, 2);
+  if (spec?.id && METRIC[spec.id]) return METRIC[spec.id].hole[i];
+  const D = spec?.D || 3;
+  return Math.round([1.06 * D, 1.1 * D + 0.1, 1.2 * D][i] * 10) / 10;
 }
 
 // ---------------------------------------------------------------------------
@@ -391,10 +471,10 @@ export const NUT_TYPES = [
 ];
 
 export function buildNut(p) {
-  const M = METRIC[p.size] || METRIC.M3;
-  const spec = metricThread(M.id, p.hand);
+  const spec = specOf(p, 'size');
+  const M = fastenerDims(spec);
   const c = fitClearance(p.fit);
-  const d = M.d;
+  const d = spec.D;
   const tap = (z0, z1, opts) =>
     p.threaded === 'plain'
       ? Manifold.cylinder(z1 - z0 + 2, tapDrill(spec, c) / 2, tapDrill(spec, c) / 2, segmentsFor(d)).translate([0, 0, z0 - 1])
@@ -473,15 +553,30 @@ export function buildNut(p) {
 // ---------------------------------------------------------------------------
 // Parafusos (cabeça embaixo, na mesa, e a rosca para cima — melhor para imprimir)
 // ---------------------------------------------------------------------------
-export const BOLT_HEADS = [
-  ['hex', 'Sextavada (ISO 4017)'],
-  ['socket', 'Cilíndrica Allen (ISO 4762)'],
-  ['button', 'Abaulada Allen (ISO 7380)'],
-  ['countersunk', 'Escareada / chata (ISO 10642)'],
-  ['pan', 'Panela, fenda cruzada (ISO 7045)'],
-  ['knurled', 'Recartilhada (aperto com a mão)'],
-  ['set', 'Sem cabeça / grampo (ISO 4026)'],
+export const BOLT_HEAD_GROUPS = [
+  { group: 'Sextavado', options: [['hex', 'Sextavado (ISO 4017)'], ['flange', 'Sextavado flangeado (ISO 4162)']] },
+  {
+    group: 'Allen (sextavado interno)', options: [
+      ['socket', 'Cilíndrico Allen (ISO 4762)'], ['lowsocket', 'Allen cabeça baixa (DIN 7984)'],
+      ['button', 'Abaulado Allen (ISO 7380)'], ['countersunk', 'Escareado Allen (ISO 10642)'],
+      ['shoulder', 'De ombro / guia (ISO 7379)'], ['set', 'Sem cabeça / grampo (ISO 4026)'],
+    ],
+  },
+  {
+    group: 'Fenda e Phillips', options: [
+      ['pan', 'Panela Phillips (ISO 7045)'], ['cheese', 'Cilíndrico com fenda (ISO 1207)'],
+      ['flatphillips', 'Chato Phillips (ISO 7046)'], ['oval', 'Oval / lentilha Phillips (ISO 7047)'],
+    ],
+  },
+  {
+    group: 'Especiais', options: [
+      ['wood', 'Para madeira / plástico (com ponta)'], ['knurled', 'Recartilhado (aperto com a mão)'],
+      ['wing', 'Borboleta (DIN 316)'], ['eye', 'Olhal (DIN 444)'], ['carriage', 'Francês / cabeça redonda (DIN 603)'],
+      ['stud', 'Prisioneiro (rosca nas duas pontas)'],
+    ],
+  },
 ];
+export const BOLT_HEADS = BOLT_HEAD_GROUPS.flatMap((g) => g.options);
 
 function hexSocket(s, depth) {
   const sc = s + 0.15; // folga para a chave entrar
@@ -489,92 +584,317 @@ function hexSocket(s, depth) {
     .add(Manifold.cylinder(sc * 0.35, sc / Math.sqrt(3), 0, 6).translate([0, 0, depth - 0.05]));
 }
 
-export function buildBolt(p) {
-  const M = METRIC[p.size] || METRIC.M3;
-  const spec = metricThread(M.id, p.hand);
-  const c = fitClearance(p.fit);
-  const d = M.d;
-  const L = Math.max(d, p.len || 20);
-  let head = null, k = 0;
-  switch (p.head) {
+/** Fenda em cruz (Phillips) ou simples, a partir do topo da cabeça (z = 0). */
+function slotCut(len, width, depth, cross = true) {
+  const slot = Manifold.cube([len, width, depth + 1], false).translate([-len / 2, -width / 2, -1]);
+  return cross ? slot.add(slot.rotate([0, 0, 90])) : slot;
+}
+
+/** Cúpula (topo na mesa, em z = 0) que chega ao raio R na altura h. */
+function domeRZ(R, h, n = 12) {
+  const pts = [[0, 0]];
+  for (let i = 1; i <= n; i++) {
+    const t = (i / n) * (Math.PI / 2);
+    pts.push([R * Math.sin(t), h * (1 - Math.cos(t))]);
+  }
+  return pts;
+}
+
+const SHOULDER = { 3: 4, 4: 5, 5: 6, 6: 8, 8: 10, 10: 12, 12: 16, 16: 20, 20: 24 };
+const shoulderDia = (d) => SHOULDER[d] || Math.round(1.25 * d * 2) / 2;
+
+/**
+ * Cabeça do parafuso, com o topo em z = 0 e o apoio em z = k.
+ * Devolve { k, R (raio máximo, para o rebaixo), csk: { dk, top } (cabeças
+ * escareadas), neck (pescoço quadrado), make() }.
+ */
+function headPlan(head, d, M) {
+  const s3 = Math.sqrt(3);
+  switch (head) {
     case 'hex':
     default: {
-      k = M.k;
-      head = hexCS(M.s).extrude(k).intersect(hexChamfer(M.s, 0, k, true, false));
-      break;
+      const k = M.k;
+      return { k, R: M.s / s3, make: () => hexCS(M.s).extrude(k).intersect(hexChamfer(M.s, 0, k, true, false)) };
+    }
+    case 'flange': {
+      const k = Math.max(0.95 * d, 1.25 * M.k);
+      const dc = Math.max(2.2 * d, 1.4 * M.s);
+      const hf = Math.max(0.6, 0.18 * k);
+      const rise = (dc / 2 - 0.45 * M.s) * 0.35;
+      return {
+        k, R: dc / 2,
+        make: () => hexCS(M.s).extrude(k).intersect(hexChamfer(M.s, 0, k, true, false))
+          .add(revolveRZ([[0, k - hf - rise], [0.45 * M.s, k - hf - rise], [dc / 2, k - hf], [dc / 2, k], [0, k]], 96)),
+      };
     }
     case 'socket': {
-      k = d;
-      const ch = Math.min(0.5, 0.08 * M.dkS);
-      head = revolveRZ([[0, 0], [M.dkS / 2 - ch, 0], [M.dkS / 2, ch], [M.dkS / 2, k], [0, k]], 72)
-        .subtract(hexSocket(M.sS, M.tS));
-      break;
+      const k = d, ch = Math.min(0.5, 0.08 * M.dkS);
+      return {
+        k, R: M.dkS / 2,
+        make: () => revolveRZ([[0, 0], [M.dkS / 2 - ch, 0], [M.dkS / 2, ch], [M.dkS / 2, k], [0, k]], 72).subtract(hexSocket(M.sS, M.tS)),
+      };
+    }
+    case 'lowsocket': {
+      const k = 0.6 * d + 0.2, ch = Math.min(0.4, 0.06 * M.dkS);
+      return {
+        k, R: M.dkS / 2,
+        make: () => revolveRZ([[0, 0], [M.dkS / 2 - ch, 0], [M.dkS / 2, ch], [M.dkS / 2, k], [0, k]], 72).subtract(hexSocket(M.sB, 0.6 * k)),
+      };
     }
     case 'button': {
-      k = M.kB;
-      const rt = M.dkB * 0.27, R = M.dkB / 2;
-      const prof = [[0, 0]];
-      for (let i = 0; i <= 10; i++) {
-        const t = (i / 10) * (Math.PI / 2);
-        prof.push([rt + (R - rt) * Math.sin(t), 0.8 * k * (1 - Math.cos(t))]);
-      }
-      prof.push([R, k], [0, k]);
-      head = revolveRZ(prof, 72).subtract(hexSocket(M.sB, Math.min(k * 0.75, M.sB * 0.7)));
-      break;
+      const k = M.kB, rt = M.dkB * 0.27, R = M.dkB / 2;
+      return {
+        k, R,
+        make: () => {
+          const prof = [[0, 0]];
+          for (let i = 0; i <= 10; i++) {
+            const t = (i / 10) * (Math.PI / 2);
+            prof.push([rt + (R - rt) * Math.sin(t), 0.8 * k * (1 - Math.cos(t))]);
+          }
+          prof.push([R, k], [0, k]);
+          return revolveRZ(prof, 72).subtract(hexSocket(M.sB, Math.min(k * 0.75, M.sB * 0.7)));
+        },
+      };
     }
     case 'countersunk': {
-      const R = M.dkC / 2;
-      k = R - d / 2;
-      head = revolveRZ([[0, 0], [R, 0], [R, 0.15], [d / 2, k + 0.15], [0, k + 0.15]], 72)
-        .subtract(hexSocket(M.sC, Math.min(k * 0.85, M.sC * 0.8)));
-      k += 0.15;
-      break;
+      const R = M.dkC / 2, kc = R - d / 2;
+      return {
+        k: kc + 0.15, R, csk: { dk: M.dkC, top: 0 },
+        make: () => revolveRZ([[0, 0], [R, 0], [R, 0.15], [d / 2, kc + 0.15], [0, kc + 0.15]], 72)
+          .subtract(hexSocket(M.sC, Math.min(kc * 0.85, M.sC * 0.8))),
+      };
+    }
+    case 'flatphillips':
+    case 'wood': {
+      const dk = head === 'wood' ? 2 * d : 0.85 * M.dkC;
+      const R = dk / 2, kc = R - d / 2;
+      return {
+        k: kc + 0.15, R, csk: { dk, top: 0 },
+        make: () => revolveRZ([[0, 0], [R, 0], [R, 0.15], [d / 2, kc + 0.15], [0, kc + 0.15]], 72)
+          .subtract(slotCut(0.6 * dk, Math.max(0.4, 0.15 * dk), 0.6 * kc)),
+      };
+    }
+    case 'oval': {
+      const dk = 0.85 * M.dkC, R = dk / 2, f = 0.25 * d, kc = R - d / 2;
+      const top = f + 0.15;
+      return {
+        k: top + kc, R, csk: { dk, top },
+        make: () => revolveRZ([...domeRZ(R, f), [R, top], [d / 2, top + kc], [0, top + kc]], 72)
+          .subtract(slotCut(0.6 * dk, Math.max(0.4, 0.15 * dk), 0.75 * (f + kc))),
+      };
     }
     case 'pan': {
-      const dk = 2 * d, rr = 0.3 * 0.7 * d;
-      k = 0.7 * d;
-      const prof = [[0, 0]];
-      for (let i = 0; i <= 6; i++) {
-        const t = (i / 6) * (Math.PI / 2);
-        prof.push([dk / 2 - rr + rr * Math.sin(t), rr - rr * Math.cos(t)]);
-      }
-      prof.push([dk / 2, k], [0, k]);
-      const sw = Math.max(0.5, 0.18 * dk), sl = 0.62 * dk, sd = 0.55 * k;
-      const slot = Manifold.cube([sl, sw, sd + 1], false).translate([-sl / 2, -sw / 2, -1]);
-      head = revolveRZ(prof, 72).subtract(slot.add(slot.rotate([0, 0, 90])));
-      break;
+      const dk = 2 * d, rr = 0.3 * 0.7 * d, k = 0.7 * d;
+      return {
+        k, R: dk / 2,
+        make: () => {
+          const prof = [[0, 0]];
+          for (let i = 0; i <= 6; i++) {
+            const t = (i / 6) * (Math.PI / 2);
+            prof.push([dk / 2 - rr + rr * Math.sin(t), rr - rr * Math.cos(t)]);
+          }
+          prof.push([dk / 2, k], [0, k]);
+          return revolveRZ(prof, 72).subtract(slotCut(0.62 * dk, Math.max(0.5, 0.18 * dk), 0.55 * k));
+        },
+      };
+    }
+    case 'cheese': {
+      const dk = M.dkS, k = 0.62 * d + 0.1, ch = Math.min(0.4, 0.06 * dk);
+      return {
+        k, R: dk / 2,
+        make: () => revolveRZ([[0, 0], [dk / 2 - ch, 0], [dk / 2, ch], [dk / 2, k], [0, k]], 72)
+          .subtract(slotCut(dk + 2, 0.16 * d + 0.3, 0.5 * k, false)),
+      };
     }
     case 'knurled': {
-      k = Math.max(4, 1.3 * d + 1);
-      const R = Math.max(5, 1.75 * d + 2);
-      head = knurlCS(R, Math.min(0.8, R * 0.08), Math.round(R * 2.2)).extrude(k);
-      const ch = Math.min(0.8, k * 0.2);
-      head = head.intersect(revolveRZ([[0, 0], [R - ch, 0], [R + 0.5, ch + 0.5], [R + 0.5, k], [0, k]], 96));
-      break;
+      const k = Math.max(4, 1.3 * d + 1), R = Math.max(5, 1.75 * d + 2);
+      return {
+        k, R,
+        make: () => {
+          const ch = Math.min(0.8, k * 0.2);
+          return knurlCS(R, Math.min(0.8, R * 0.08), Math.round(R * 2.2)).extrude(k)
+            .intersect(revolveRZ([[0, 0], [R - ch, 0], [R + 0.5, ch + 0.5], [R + 0.5, k], [0, k]], 96));
+        },
+      };
     }
-    case 'set': {
-      k = 0;
-      break;
+    case 'wing': {
+      const h = 2 * d + 4, e = 4 * d + 10;
+      return {
+        k: h, R: e / 2,
+        make: () => wingShape(d, M, h, e).mirror([0, 0, 1]).translate([0, 0, h]),
+      };
     }
+    case 'eye': {
+      const Di = 1.3 * d + 2, wr = 0.55 * d + 1, Do = Di + 2 * wr, t = 0.9 * d + 1;
+      const k = Do + 0.3 * d;
+      return {
+        k, R: Do / 2,
+        make: () => CrossSection.circle(Do / 2, 96).subtract(CrossSection.circle(Di / 2, 72)).extrude(t, 0, 0, [1, 1], true)
+          .rotate([90, 0, 0]).translate([0, 0, Do / 2])
+          .add(Manifold.cylinder(k - (Do - wr * 0.6), 0.85 * d, 0.85 * d, 48).translate([0, 0, Do - wr * 0.6])),
+      };
+    }
+    case 'carriage': {
+      const dk = 2.5 * d, kd = 0.55 * d + 0.3, n = 0.6 * d + 0.5;
+      return {
+        k: kd + n, R: dk / 2, neck: { z0: kd, z1: kd + n, side: d },
+        make: () => revolveRZ([...domeRZ(dk / 2, kd), [0, kd]], 96)
+          .add(Manifold.cube([0.98 * d, 0.98 * d, n + 0.05], false).translate([-0.49 * d, -0.49 * d, kd - 0.05])),
+      };
+    }
+    case 'shoulder': {
+      const ds = shoulderDia(d), dk = 1.6 * ds, k = 0.7 * ds, ch = Math.min(0.5, 0.06 * dk);
+      return {
+        k, R: dk / 2, ds,
+        make: () => revolveRZ([[0, 0], [dk / 2 - ch, 0], [dk / 2, ch], [dk / 2, k], [0, k]], 72).subtract(hexSocket(ds / 2, 0.6 * k)),
+      };
+    }
+    case 'set':
+    case 'stud':
+      return { k: 0, R: 0, make: () => null };
   }
-  const plainLen = p.threadLen > 0 ? clamp(L - p.threadLen, 0, L - spec.P) : 0;
-  const zt0 = k + plainLen;
+}
+
+/** Asas da borboleta (como na porca borboleta), sem furo. */
+function wingShape(d, M, h, e) {
+  const hubR = (1.8 * d + 3) / 2;
+  const hubH = Math.max(M.m, 0.55 * h);
+  const tw = Math.max(1.6, 0.35 * d + 1);
+  const r1 = Math.max(1, hubH * 0.35), r2 = Math.max(1.2, h * 0.2);
+  const x0 = d / 2 + 0.8;
+  const wing2D = CrossSection.hull([
+    CrossSection.circle(r1, 32).translate([x0 + r1, r1]),
+    CrossSection.square([0.1, hubH], false).translate([x0, 0]),
+    CrossSection.circle(r2, 32).translate([e / 2 - r2, h - r2]),
+  ]);
+  const wing = wing2D.extrude(tw, 0, 0, [1, 1], true).rotate([90, 0, 0]);
+  return Manifold.union([Manifold.cylinder(hubH, hubR, hubR * 0.92, 64), wing, wing.mirror([1, 0, 0])]);
+}
+
+/**
+ * Plano do parafuso: rosca, cabeça e os trechos do corpo ao longo de Z.
+ * trechos: { kind: 'thread' | 'plain' | 'shoulder', z0, z1, r, tip }
+ */
+export function boltPlan(p) {
+  const head = p.head || 'socket';
+  let spec = specOf(p, 'size');
+  const d = spec.D;
+  const M = fastenerDims(spec);
+  const c = fitClearance(p.fit);
+  const L = Math.max(Math.min(d, 4), p.len || 20);
+  if (head === 'wood') {
+    spec = { ...spec, id: null, P: Math.round(clamp(0.38 * d + 0.15, 0.6, 4) * 100) / 100, starts: 1, profile: 'wood' };
+  }
+  const H = headPlan(head, d, M);
+  const k = H.k;
+  const segs = [];
+  if (head === 'stud') {
+    const b = p.threadLen > 0 ? Math.min(p.threadLen, L / 2) : Math.min(L / 2, Math.max(1.5 * d + 2, 6));
+    segs.push({ kind: 'thread', z0: 0, z1: b });
+    if (L - 2 * b > 1e-6) segs.push({ kind: 'plain', z0: b, z1: L - b, r: d / 2 - c });
+    segs.push({ kind: 'thread', z0: L - b, z1: L });
+  } else if (head === 'shoulder') {
+    const tl = p.threadLen > 0 ? p.threadLen : Math.max(1.5 * d, 6);
+    segs.push({ kind: 'shoulder', z0: k, z1: k + L, r: H.ds / 2 - Math.min(c, 0.1) });
+    segs.push({ kind: 'thread', z0: k + L, z1: k + L + tl });
+  } else {
+    const plainLen = p.threadLen > 0 && head !== 'set' ? clamp(L - p.threadLen, 0, L - spec.P) : 0;
+    if (plainLen > 0) segs.push({ kind: 'plain', z0: k, z1: k + plainLen, r: d / 2 - c });
+    segs.push({ kind: 'thread', z0: k + plainLen, z1: k + L, tip: head === 'wood' });
+  }
+  return { head, spec, d, M, c, L, H, segs, zTop: segs[segs.length - 1].z1 };
+}
+
+export function buildBolt(p) {
+  const P = boltPlan(p);
+  const { H, spec, d, c, segs } = P;
   const parts = [];
-  if (head) parts.push(head);
-  const thread = threadSolid(spec, head ? zt0 - (plainLen ? 0 : 0.3) : 0, k + L, {
-    clearance: c, chamfer: [!head, true],
+  const hs = H.make();
+  if (hs) parts.push(hs);
+  const seg = segmentsFor(d);
+  segs.forEach((g, i) => {
+    const first = i === 0, last = i === segs.length - 1;
+    if (g.kind === 'thread') {
+      const z0 = first && hs ? g.z0 - 0.3 : g.z0;
+      let t = threadSolid(spec, z0, g.z1, { clearance: c, chamfer: [first && !hs, last && !g.tip] }).solid;
+      if (g.tip) {
+        // ponta cônica do parafuso de madeira
+        const tl = Math.min(1.3 * d, (g.z1 - g.z0) * 0.6), R = d / 2 + 1;
+        t = t.intersect(revolveRZ([[0, z0 - 1], [R, z0 - 1], [R, g.z1 - tl], [0.08 * d, g.z1], [0, g.z1]], seg));
+      }
+      parts.push(t);
+    } else {
+      // um tiquinho de sobreposição só para colar nos vizinhos (sem invadir a rosca)
+      const a = i === 0 && hs ? 0.3 : 0.05;
+      parts.push(Manifold.cylinder(g.z1 - g.z0 + a + 0.05, g.r, g.r, seg).translate([0, 0, g.z0 - a]));
+    }
   });
-  parts.push(thread.solid);
-  if (plainLen > 0) {
-    const r = d / 2 - c;
-    parts.push(Manifold.cylinder(plainLen + 0.6, r, r, segmentsFor(d)).translate([0, 0, k - 0.3]));
-  }
   let m = Manifold.union(parts);
-  if (p.head === 'set') {
-    const s = Math.max(0.9, M.sS * 0.6);
-    m = m.subtract(hexSocket(s, Math.min(L * 0.4, d)));
-  }
+  if (P.head === 'set') m = m.subtract(hexSocket(Math.max(0.9, P.M.sS * 0.6), Math.min(P.L * 0.4, d)));
+  if (P.head === 'stud') m = m.subtract(slotCut(d + 2, 0.16 * d + 0.3, 0.3 * d, false));
   return m;
+}
+
+/**
+ * "Cortador" do furo para este parafuso, nas mesmas coordenadas de buildBolt:
+ * rebaixo para a cabeça (ou escareado), pescoço quadrado, e o corpo com rosca
+ * (mode 'tap') ou furo liso de passagem (mode 'clear', ISO 273).
+ */
+export function boltCutter(p, { mode = 'tap', fit = 'normal', cls = 1 } = {}) {
+  const P = boltPlan(p);
+  const { H, spec, d, segs } = P;
+  const E = 80; // abre o rebaixo para fora da peça
+  const cc = 0.3; // folga da cabeça
+  const seg = segmentsFor(d);
+  const parts = [];
+  if (H.csk) {
+    const Rk = H.csk.dk / 2 + cc;
+    parts.push(Manifold.cylinder(E + H.csk.top, Rk, Rk, seg).translate([0, 0, -E]));
+    parts.push(revolveRZ([[0, H.csk.top], [Rk, H.csk.top], [d / 2 + cc, H.k + 0.01], [0, H.k + 0.01]], seg));
+  } else if (H.R > 0) {
+    const z1 = H.neck ? H.neck.z0 + 0.01 : H.k + 0.01;
+    parts.push(Manifold.cylinder(E + z1, H.R + cc, H.R + cc, seg).translate([0, 0, -E]));
+  }
+  if (H.neck) {
+    const sd = H.neck.side + 2 * cc;
+    parts.push(Manifold.cube([sd, sd, H.neck.z1 - H.neck.z0 + 0.02], false).translate([-sd / 2, -sd / 2, H.neck.z0 - 0.01]));
+  }
+  const clr = clearanceDia(spec, cls) / 2;
+  segs.forEach((g, i) => {
+    const last = i === segs.length - 1;
+    const z1 = g.z1 + (last ? 0.6 : g.kind === 'thread' ? 0.01 : 0.06);
+    const z0 = i === 0 && H.R === 0 && !H.csk ? g.z0 - E : g.z0 - 0.01;
+    if (g.kind === 'thread' && mode === 'tap' && !g.tip) {
+      parts.push(tapCutter(spec, g.z0, g.z1, fitClearance(fit), {
+        coneTop: false, coneBottom: false, extBottom: g.z0 - z0, extTop: z1 - g.z1,
+      }));
+    } else {
+      // corpo liso, ombro, ou rosca sem rosca no furo (passagem); madeira: furo-guia
+      let r = g.kind === 'thread' ? clr : g.kind === 'shoulder' ? g.r + 0.15 : Math.max(clr, g.r + 0.2);
+      if (g.tip && mode === 'tap') r = tapDrill(spec, 0) / 2;
+      parts.push(Manifold.cylinder(z1 - z0, r, r, seg).translate([0, 0, z0]));
+    }
+  });
+  return Manifold.union(parts);
+}
+
+/** Cortador para a barra roscada: rosca (com folga) ou furo liso de passagem. */
+export function threadRodCutter(p, { mode = 'tap', fit = 'normal', cls = 1 } = {}) {
+  const spec = threadSpec(p);
+  const L = Math.max(spec.P * 2, p.len || 20);
+  if (mode === 'tap') return tapCutter(spec, 0, L, fitClearance(fit), { coneTop: false, coneBottom: false, extBottom: 0.3, extTop: 0.3 });
+  const r = clearanceDia(spec, cls) / 2;
+  return Manifold.cylinder(L + 0.6, r, r, segmentsFor(spec.D)).translate([0, 0, -0.3]);
+}
+
+/** Resumo do parafuso para o painel. */
+export function boltSummary(p) {
+  const P = boltPlan(p);
+  const f = (v) => (Math.round(v * 100) / 100).toString().replace('.', ',');
+  const t = P.head === 'wood'
+    ? `Rosca para madeira/plástico Ø ${f(P.d)} mm, passo ${f(P.spec.P)} mm`
+    : `Rosca ${P.spec.label} (Ø ${f(P.spec.D)} mm · passo ${f(P.spec.P)} mm)`;
+  return `${t}. Comprimento total ${f(P.zTop)} mm. A cabeça fica embaixo, na mesa: é a melhor posição para imprimir.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -602,6 +922,7 @@ export function buildWasher(p) {
 // ---------------------------------------------------------------------------
 export function buildThreadPart(p) {
   const spec = threadSpec(p);
+  if (!(spec.D > 0)) throw new Error('Escolha a rosca.');
   const c = fitClearance(p.fit);
   const L = Math.max(spec.P * 2, p.len || 20);
   if (p.form === 'sleeve') {

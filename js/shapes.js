@@ -4,8 +4,9 @@ import * as opentype from 'opentype';
 import { Manifold, CrossSection, newCS, scope, fromManifold, centerMesh } from './kernel.js';
 import { SKETCH_DEFAULTS, buildSketch, isShaped } from './sketch.js';
 import {
-  METRIC_OPTIONS, BOLT_HEADS, NUT_TYPES, WASHER_TYPES, FIT_OPTIONS, PROFILE_OPTIONS, JAR_SYNC,
-  threadOptions, threadSummary, buildBolt, buildNut, buildWasher, buildThreadPart, buildJar, METRIC, THREADS,
+  METRIC_OPTIONS, BOLT_HEAD_GROUPS, NUT_TYPES, WASHER_TYPES, FIT_OPTIONS, PROFILE_OPTIONS, JAR_SYNC,
+  THREAD_STDS, threadSizeOptions, stdOfThread, specOf, fixThreadStd, fastenerDims, boltSummary,
+  threadSummary, buildBolt, buildNut, buildWasher, buildThreadPart, buildJar,
 } from './threads.js';
 
 // ---------------------------------------------------------------------------
@@ -243,6 +244,32 @@ const OPEN = {
   options: [['top', 'Aberto em cima (pote, caixa)'], ['closed', 'Fechado (oco por dentro)']],
 };
 const HAND_OPTIONS = [['right', 'Direita (normal)'], ['left', 'Esquerda']];
+
+/** Nome curto do tipo de parafuso (na etiqueta e na lista de peças). */
+const BOLT_CHIP = {
+  hex: 'Parafuso sextavado', flange: 'Sextavado flangeado', socket: 'Parafuso Allen', lowsocket: 'Allen cabeça baixa',
+  button: 'Parafuso abaulado', countersunk: 'Escareado Allen', shoulder: 'Parafuso de ombro', set: 'Parafuso sem cabeça',
+  pan: 'Parafuso panela', cheese: 'Cilíndrico com fenda', flatphillips: 'Chato Phillips', oval: 'Parafuso oval',
+  wood: 'Parafuso p/ madeira', knurled: 'Recartilhado', wing: 'Parafuso borboleta', eye: 'Parafuso olhal',
+  carriage: 'Parafuso francês', stud: 'Prisioneiro',
+};
+
+/**
+ * Campos "tipo de rosca" + "medida" (+ medidas digitadas na personalizada).
+ * key: nome do campo da medida ('size' nos parafusos e porcas, 'thread' na barra).
+ */
+function threadFields(key, when = () => true) {
+  const stdOf = (p) => p.std || stdOfThread(p[key]);
+  const custom = (p) => stdOf(p) === 'custom' || p[key] === 'custom';
+  return [
+    { k: 'std', label: 'Tipo de rosca', type: 'select', options: THREAD_STDS, get: stdOf, showIf: when },
+    { k: key, label: 'Medida da rosca', type: 'select', options: (p) => threadSizeOptions(stdOf(p)), showIf: (p) => when(p) && !custom(p) },
+    { k: 'D', label: 'Diâmetro maior', unit: 'mm', min: 0.8, step: 1, showIf: (p) => when(p) && custom(p) },
+    { k: 'P', label: 'Passo', unit: 'mm', min: 0.2, step: 0.25, showIf: (p) => when(p) && custom(p) },
+    { k: 'profile', label: 'Perfil do dente', type: 'select', options: PROFILE_OPTIONS, showIf: (p) => when(p) && custom(p) },
+    { k: 'starts', label: 'Entradas', min: 1, max: 8, step: 1, int: true, showIf: (p) => when(p) && custom(p) },
+  ];
+}
 const FIT = { k: 'fit', label: 'Folga para impressão', type: 'select', options: FIT_OPTIONS };
 const HAND = { k: 'hand', label: 'Sentido da rosca', type: 'select', options: HAND_OPTIONS };
 
@@ -397,24 +424,36 @@ export const SHAPES = {
   bolt: {
     label: 'Parafuso',
     noScale: true,
-    defaults: { size: 'M5', head: 'socket', len: 20, threadLen: 0, fit: 'normal', hand: 'right' },
+    defaults: {
+      head: 'socket', std: 'mc', size: 'M5', D: 8, P: 1.25, profile: 'iso', starts: 1,
+      len: 20, threadLen: 0, fit: 'normal', hand: 'right',
+    },
     fields: [
-      { k: 'size', label: 'Medida', type: 'select', options: METRIC_OPTIONS },
-      { k: 'head', label: 'Cabeça', type: 'select', options: BOLT_HEADS },
-      { k: 'len', label: 'Comprimento (sem a cabeça)', unit: 'mm', min: 2, step: 1 },
-      { k: 'threadLen', label: 'Parte roscada (0 = toda)', unit: 'mm', min: 0, step: 1, showIf: (p) => p.head !== 'set' },
-      FIT, HAND,
+      { k: 'head', label: 'Tipo de parafuso', type: 'select', options: BOLT_HEAD_GROUPS },
+      ...threadFields('size', (p) => p.head !== 'wood'),
+      {
+        k: 'size', label: 'Diâmetro (medida)', type: 'select', options: METRIC_OPTIONS,
+        showIf: (p) => p.head === 'wood',
+      },
+      { k: 'len', label: (p) => (p.head === 'shoulder' ? 'Comprimento do ombro' : 'Comprimento (sem a cabeça)'), unit: 'mm', min: 2, step: 1 },
+      {
+        k: 'threadLen', unit: 'mm', min: 0, step: 1, showIf: (p) => p.head !== 'set',
+        label: (p) => (p.head === 'stud' ? 'Rosca em cada ponta (0 = automático)' : p.head === 'shoulder' ? 'Comprimento da rosca (0 = automático)' : 'Parte roscada (0 = toda)'),
+      },
+      FIT, { ...HAND, showIf: (p) => p.head !== 'wood' },
     ],
-    info: (p) => `Rosca ${threadSummary({ thread: p.size })}. A cabeça fica embaixo, na mesa: é a melhor posição para imprimir.`,
+    info: (p) => boltSummary(p),
+    chip: (p) => BOLT_CHIP[p.head] || 'Parafuso',
+    fix: (p, patch, old) => fixThreadStd(p, patch, old, 'size'),
     build: (p) => buildBolt(p),
   },
   nut: {
     label: 'Porca',
     noScale: true,
-    defaults: { size: 'M5', type: 'hex', threaded: 'thread', fit: 'normal', hand: 'right' },
+    defaults: { std: 'mc', size: 'M5', D: 8, P: 1.25, profile: 'iso', starts: 1, type: 'hex', threaded: 'thread', fit: 'normal', hand: 'right' },
     fields: [
-      { k: 'size', label: 'Medida', type: 'select', options: METRIC_OPTIONS },
-      { k: 'type', label: 'Tipo', type: 'select', options: NUT_TYPES },
+      { k: 'type', label: 'Tipo de porca', type: 'select', options: NUT_TYPES },
+      ...threadFields('size'),
       {
         k: 'threaded', label: 'Por dentro', type: 'select',
         options: [['thread', 'Com rosca modelada'], ['plain', 'Furo liso (o parafuso abre a rosca)']],
@@ -422,9 +461,11 @@ export const SHAPES = {
       FIT, { ...HAND, showIf: (p) => p.threaded !== 'plain' },
     ],
     info: (p) => {
-      const M = METRIC[p.size];
-      return `Rosca ${threadSummary({ thread: p.size })}${M ? ` · chave ${String(M.s).replace('.', ',')} mm` : ''}.`;
+      const spec = specOf(p, 'size');
+      const s = fastenerDims(spec).s;
+      return `Rosca ${threadSummary({ ...p, thread: p.size })} · chave ${String(Math.round(s * 10) / 10).replace('.', ',')} mm.`;
     },
+    fix: (p, patch, old) => fixThreadStd(p, patch, old, 'size'),
     build: (p) => buildNut(p),
   },
   washer: {
@@ -444,16 +485,12 @@ export const SHAPES = {
     label: 'Rosca',
     noScale: true,
     defaults: {
-      form: 'rod', thread: 'M8', D: 8, P: 1.25, starts: 1, profile: 'iso', hand: 'right', len: 30,
+      form: 'rod', std: 'mc', thread: 'M8', D: 8, P: 1.25, starts: 1, profile: 'iso', hand: 'right', len: 30,
       fit: 'normal', outer: 0, outerShape: 'round',
     },
     fields: [
       { k: 'form', label: 'Peça', type: 'select', options: [['rod', 'Barra roscada (rosca por fora)'], ['sleeve', 'Luva / bucha (rosca por dentro)']] },
-      { k: 'thread', label: 'Rosca', type: 'select', options: threadOptions(true) },
-      { k: 'D', label: 'Diâmetro maior', unit: 'mm', min: 0.8, step: 1, showIf: (p) => p.thread === 'custom' },
-      { k: 'P', label: 'Passo', unit: 'mm', min: 0.2, step: 0.25, showIf: (p) => p.thread === 'custom' },
-      { k: 'profile', label: 'Perfil do dente', type: 'select', options: PROFILE_OPTIONS, showIf: (p) => p.thread === 'custom' },
-      { k: 'starts', label: 'Entradas', min: 1, max: 8, step: 1, int: true, showIf: (p) => p.thread === 'custom' },
+      ...threadFields('thread'),
       { k: 'len', label: 'Comprimento', unit: 'mm', min: 1, step: 1 },
       { k: 'outerShape', label: 'Lado de fora', type: 'select', options: [['round', 'Redondo'], ['hex', 'Sextavado']], showIf: (p) => p.form === 'sleeve' },
       { k: 'outer', label: 'Medida de fora (0 = automática)', unit: 'mm', min: 0, step: 1, showIf: (p) => p.form === 'sleeve' },
@@ -461,13 +498,7 @@ export const SHAPES = {
     ],
     info: (p) => `${threadSummary(p)}.`,
     chip: (p) => (p.form === 'sleeve' ? 'Luva roscada' : 'Barra roscada'),
-    // Ao passar para "Personalizada", começa com as medidas da rosca que estava escolhida
-    fix: (p, patch, old) => {
-      if (patch.thread === 'custom' && old.thread !== 'custom' && THREADS[old.thread]) {
-        const t = THREADS[old.thread];
-        Object.assign(p, { D: t.D, P: Math.round(t.P * 1000) / 1000, starts: t.starts, profile: t.profile });
-      }
-    },
+    fix: (p, patch, old) => fixThreadStd(p, patch, old, 'thread'),
     build: (p) => buildThreadPart(p),
   },
   jar: {

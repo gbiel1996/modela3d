@@ -59,26 +59,32 @@ Também valem os nomes completos em português (LINHA, APARAR, DESLOCAR…) e em
 
 ### Assistente de furo
 
-Selecione a peça e clique em **Furo** (ou aperte `H`). Escolha o tipo, as medidas e **clique na peça** onde vai cada furo, em qualquer face: o furo entra reto na face clicada. Também há atalhos para **centro**, **4 cantos** e **furos em círculo**. O resultado aparece na hora e dá para desfazer com `Ctrl+Z`.
+Selecione a peça e clique em **Furo** (ou aperte `H`). Escolha o tipo, o parafuso (**tipo de rosca** e **medida**) e **clique na peça** onde vai cada furo, em qualquer face: o furo entra reto na face clicada. Também há atalhos para **centro**, **4 cantos** e **furos em círculo**. O resultado aparece na hora e dá para desfazer com `Ctrl+Z`.
 
 | Tipo | Para que serve |
 |---|---|
-| **Simples** | Passar parafuso, pino ou eixo. Folga justa, normal ou folgada (ISO 273), ou diâmetro livre. |
-| **Escareado** | Parafuso de cabeça chata (ISO 10642): a cabeça fica rente à superfície. |
-| **Rebaixado** | Parafuso Allen (ISO 4762): a cabeça entra num degrau. |
-| **Roscado** | Rosca de verdade dentro do furo: métrica grossa e fina, polegada (UNC/UNF), gás (BSP) e trapezoidal. |
+| **Simples** | Passar parafuso, pino ou eixo — **com ou sem rosca**. Sem rosca: folga justa, normal ou folgada (ISO 273) ou diâmetro livre. |
+| **Escareado** | Cabeça chata rente à superfície, com ou sem rosca. Escolha o tipo de parafuso: Allen (ISO 10642), Phillips/fenda (ISO 7046), oval (ISO 7047), madeira ou polegada 82°. |
+| **Rebaixado** | A cabeça entra num degrau, com ou sem rosca. Tipo de parafuso: Allen (ISO 4762), Allen baixo (DIN 7984), abaulado (ISO 7380), sextavado com espaço para a chave (ISO 4017), panela (ISO 7045) ou cilíndrico com fenda (ISO 1207). |
 | **Inserto** | Inserto metálico colocado a quente (medidas de insertos comuns, editáveis). |
 | **Porca embutida** | Encaixe sextavado por cima ou rasgo para a porca entrar pelo lado. |
 | **Autoatarraxante** | Furo-guia para o parafuso abrir a rosca no plástico. |
 | **Ímã** | Encaixe para ímã de neodímio (3×2 a 20×3 mm), aberto ou escondido dentro da peça (com a altura para pausar a impressão). |
 | **Rasgo** | Furo alongado para ajustar a posição, com comprimento e ângulo. |
+| **Rolamento** | Encaixe para rolamento (608, 625, 6001, MR…), apertado, normal ou folgado, com furo para o eixo. |
+
+**Tipos de rosca**: métrica grossa e fina, polegada (UNC/UNF), gás (BSP), trapezoidal ou **personalizada** (diâmetro, passo, perfil e entradas). Com rosca, escolha a folga para impressão e o sentido (direita/esquerda).
 
 Opções: **passante** ou **cego** (com fundo), **chanfro na entrada** e **formato gota** (furo deitado que imprime sem suporte).
 
+### Furar com um parafuso (Unir peças)
+
+Posicione um parafuso (ou porca, arruela, barra roscada) atravessando a peça, selecione os dois e use **Unir peças → Furar**. Escolha se o furo **leva rosca** ou é **de passagem**: o programa faz o furo certo para aquele parafuso, com folga, rebaixo ou escareado para a cabeça (e encaixe quadrado no parafuso francês). Porcas e arruelas viram encaixe. Os parafusos continuam no projeto. **Formato exato** tira o volume como ele é, sem folga.
+
 ### Fixadores e roscas prontos
 
-- **Parafuso**: M2 a M24, cabeça sextavada, Allen cilíndrica, abaulada, escareada, panela (fenda cruzada), recartilhada ou sem cabeça. Comprimento e parte roscada à escolha.
-- **Porca**: sextavada, fina (contraporca), quadrada, flangeada, cega (calota), borboleta, recartilhada e castelo. Com rosca modelada ou furo liso.
+- **Parafuso**: 18 tipos — sextavado, sextavado flangeado, Allen cilíndrico, Allen baixo, abaulado, escareado Allen, de ombro, sem cabeça (grampo), panela Phillips, cilíndrico com fenda, chato Phillips, oval, para madeira/plástico (com ponta), recartilhado, borboleta, olhal, francês e prisioneiro. Com **qualquer tipo de rosca** (métrica, polegada, gás, trapezoidal ou personalizada), comprimento e parte roscada à escolha.
+- **Porca**: sextavada, fina (contraporca), quadrada, flangeada, cega (calota), borboleta, recartilhada e castelo, com qualquer tipo de rosca. Com rosca modelada ou furo liso.
 - **Arruela**: lisa, larga e espaçador.
 - **Barra roscada** e **luva roscada** (rosca por dentro): todas as roscas do catálogo ou uma **personalizada** (diâmetro, passo, perfil métrico, Whitworth, trapezoidal, quadrado, redondo ou dente de serra, várias entradas, rosca esquerda).
 - **Pote com tampa**: pote e tampa rosqueáveis. Diâmetro, parede, passo e folga mudam juntos nas duas peças.

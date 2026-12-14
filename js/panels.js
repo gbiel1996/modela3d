@@ -307,10 +307,11 @@ export class PropsPanel {
   paramRow(part, f) {
     const app = this.app;
     const def = SHAPES[part.kind];
-    const v = part.params[f.k] ?? def?.defaults?.[f.k];
-    const label = el('span', {}, f.label);
+    const full = { ...def?.defaults, ...part.params };
+    const v = f.get ? f.get(full) : part.params[f.k] ?? def?.defaults?.[f.k];
+    const label = el('span', {}, typeof f.label === 'function' ? f.label(full) : f.label);
     if (f.type === 'select') {
-      const opts = typeof f.options === 'function' ? f.options(part.params) : f.options;
+      const opts = typeof f.options === 'function' ? f.options(full) : f.options;
       const s = el('select', { dataset: { key: 'param.' + f.k } }, ...selectOptions(opts));
       s.value = v;
       s.addEventListener('change', () => app.updateParams(part, { [f.k]: s.value }));

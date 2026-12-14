@@ -5,33 +5,75 @@
 // é levado para cada posição marcada na peça e subtraído dela.
 import * as THREE from 'three';
 import { Manifold, CrossSection, scope, partManifold, fromManifold, newCS, worldBounds } from './kernel.js';
-import { METRIC, tapCutter, hexCS, fitClearance, threadSpec, revolveRZ, PROFILES } from './threads.js';
+import {
+  tapCutter, hexCS, fitClearance, revolveRZ, PROFILES, THREADS, specOf, stdOfThread, fastenerDims, clearanceDia,
+} from './threads.js';
+
+const DEG = Math.PI / 180;
 
 export const HOLE_TYPES = [
-  { id: 'simple', label: 'Simples', desc: 'Furo redondo para passar um parafuso, pino ou eixo.' },
-  { id: 'csk', label: 'Escareado', desc: 'Para parafuso de cabeça chata: a cabeça fica rente à superfície.' },
-  { id: 'cbore', label: 'Rebaixado', desc: 'Para parafuso Allen: a cabeça entra num degrau e fica escondida.' },
-  { id: 'tapped', label: 'Roscado', desc: 'Furo com rosca de verdade. Fica melhor a partir de M5.' },
+  { id: 'simple', label: 'Simples', desc: 'Furo redondo, com ou sem rosca: para parafuso, pino ou eixo.' },
+  { id: 'csk', label: 'Escareado', desc: 'Para parafuso de cabeça chata: a cabeça fica rente à superfície. Com ou sem rosca.' },
+  { id: 'cbore', label: 'Rebaixado', desc: 'A cabeça do parafuso entra num degrau e fica escondida. Com ou sem rosca.' },
   { id: 'insert', label: 'Inserto', desc: 'Para inserto metálico com rosca, colocado com o ferro de solda.' },
   { id: 'nut', label: 'Porca', desc: 'Encaixe sextavado para prender uma porca (por cima ou pelo lado).' },
   { id: 'self', label: 'Autoatarr.', desc: 'Furo-guia para parafuso autoatarraxante: ele abre a rosca no plástico.' },
   { id: 'magnet', label: 'Ímã', desc: 'Encaixe para ímã redondo de neodímio. Pode ficar escondido dentro da peça.' },
   { id: 'slot', label: 'Rasgo', desc: 'Furo alongado (oblongo), para ajustar a posição do parafuso.' },
+  { id: 'bearing', label: 'Rolamento', desc: 'Encaixe para rolamento (608 de skate, 625, 6001…) com furo para o eixo.' },
 ];
+
+/** Tipos que podem ter rosca no furo. */
+export const THREADABLE = ['simple', 'csk', 'cbore'];
+
+/** Tipos de parafuso (definem o tamanho da cabeça). */
+export const CSK_TYPES = [
+  ['iso10642', 'Allen escareado (ISO 10642)'],
+  ['iso7046', 'Chato Phillips ou fenda (ISO 7046)'],
+  ['oval', 'Oval / lentilha (ISO 7047)'],
+  ['wood', 'Para madeira / plástico (cabeça chata)'],
+  ['inch82', 'Polegada, cabeça chata 82°'],
+];
+export const CB_TYPES = [
+  ['iso4762', 'Allen cilíndrico (ISO 4762)'],
+  ['din7984', 'Allen cabeça baixa (DIN 7984)'],
+  ['iso7380', 'Abaulado Allen (ISO 7380)'],
+  ['iso4017', 'Sextavado (ISO 4017), com espaço para a chave'],
+  ['iso7045', 'Panela Phillips (ISO 7045)'],
+  ['iso1207', 'Cilíndrico com fenda (ISO 1207)'],
+];
+
+/** Rolamentos: [código, eixo d, Ø externo D, largura B] (mm). */
+export const BEARINGS = [
+  ['608', 8, 22, 7, 'skate, carretel, spinner'], ['625', 5, 16, 5, 'impressora 3D'], ['623', 3, 10, 4], ['624', 4, 13, 5],
+  ['626', 6, 19, 6], ['688', 8, 16, 5], ['6000', 10, 26, 8], ['6001', 12, 28, 8], ['6002', 15, 32, 9],
+  ['6200', 10, 30, 9], ['6201', 12, 32, 10], ['6202', 15, 35, 11], ['6203', 17, 40, 12], ['6204', 20, 47, 14],
+  ['MR85', 5, 8, 2.5], ['MR105', 5, 10, 4], ['MR126', 6, 12, 4], ['MR128', 8, 12, 3.5],
+];
+export const BEARING_OPTIONS = BEARINGS.map(([id, d, D, B, note]) => [id, `${id} — eixo ${d}, Ø ${D} × ${B} mm${note ? ` (${note})` : ''}`.replace(/\./g, ',')]);
+export const BEARING_FITS = { press: 0.03, normal: 0.08, loose: 0.18 };
 
 export const HOLE_DEFAULTS = {
   type: 'simple',
-  size: 'M3',
-  custom: false,
+  std: 'mc', // tipo de rosca do parafuso
+  size: 'M3', // medida
+  D: 8, P: 1.25, profile: 'iso', starts: 1, // rosca personalizada
+  threaded: false, // rosca no furo
+  custom: false, // diâmetro livre (furo liso)
   dia: 3.4,
   fitClass: 1, // furo passante ISO 273: 0 justo, 1 normal, 2 folgado
   through: true,
   depth: 8,
   chamfer: true,
   teardrop: false,
-  thread: 'M6',
   fit: 'normal',
   hand: 'right',
+  cskType: 'iso10642',
+  cbType: 'iso4762',
+  bearing: '608',
+  bearFit: 'normal',
+  bearShaft: true,
+  bearDepth: 0,
   cskD: 0, // 0 = automático pela tabela
   cbD: 0,
   cbDepth: 0,
@@ -50,21 +92,59 @@ export const HOLE_DEFAULTS = {
   slotAngle: 0,
 };
 
+/** Opções salvas de versões antigas (tipo "Roscado" separado) viram as novas. */
+export function migrateHoleOpts(o) {
+  const out = { ...o };
+  if (out.type === 'tapped') {
+    out.type = 'simple';
+    out.threaded = true;
+    if (out.thread && THREADS[out.thread]) { out.std = stdOfThread(out.thread); out.size = out.thread; }
+  }
+  delete out.thread;
+  if (!HOLE_TYPES.some((t) => t.id === out.type)) out.type = 'simple';
+  return out;
+}
+
+/** Rosca/parafuso escolhido no assistente. */
+export const holeSpec = (o) => specOf(o, 'size');
+
+const r1 = (v) => Math.round(v * 10) / 10;
+
 /** Medidas efetivas do furo (tabela + o que o usuário digitou). */
 export function holeDims(o) {
-  const M = METRIC[o.size] || METRIC.M3;
-  const pass = o.custom ? Math.max(0.3, o.dia) : M.hole[Math.max(0, Math.min(2, o.fitClass))];
+  const spec = holeSpec(o);
+  const M = fastenerDims(spec);
+  const d = spec.D;
+  const threaded = o.threaded && THREADABLE.includes(o.type);
+  const pass = o.custom && !threaded ? Math.max(0.3, o.dia) : clearanceDia(spec, o.fitClass);
+  // cabeça escareada: diâmetro e ângulo, conforme o tipo de parafuso
+  const dk = { iso10642: M.dkC, iso7046: 0.85 * M.dkC, oval: 0.85 * M.dkC, wood: 2 * d, inch82: 1.9 * d }[o.cskType] ?? M.dkC;
+  // rebaixo: [diâmetro, profundidade] conforme o tipo de parafuso
+  const cb = {
+    iso4762: [M.dkS + Math.max(1, 0.1 * M.dkS), d + 0.4],
+    din7984: [M.dkS + Math.max(1, 0.1 * M.dkS), 0.6 * d + 0.6],
+    iso7380: [M.dkB + 1, M.kB + 0.4],
+    iso4017: [(2 * M.s) / Math.sqrt(3) + 2.5, M.k + 0.4],
+    iso7045: [2 * d + 1, 0.7 * d + 0.4],
+    iso1207: [M.dkS + 1, 0.62 * d + 0.5],
+  }[o.cbType] || [M.dkS + Math.max(1, 0.1 * M.dkS), d + 0.4];
+  const bearing = BEARINGS.find((b) => b[0] === o.bearing) || BEARINGS[0];
   return {
     M,
+    spec,
+    threaded,
+    bore: threaded ? d : pass, // diâmetro do corpo do furo (na rosca, o nominal)
     pass,
-    cskD: o.cskD > 0 ? o.cskD : M.dkC + 0.4,
-    cbD: o.cbD > 0 ? o.cbD : Math.round((M.dkS + Math.max(1, M.dkS * 0.1)) * 10) / 10,
-    cbDepth: o.cbDepth > 0 ? o.cbDepth : M.d + 0.4,
-    insD: o.insD > 0 ? o.insD : M.ins[0],
-    insDepth: o.insDepth > 0 ? o.insDepth : M.ins[1],
+    cskD: o.cskD > 0 ? o.cskD : r1(dk + 0.4),
+    cskAngle: o.cskType === 'inch82' ? 82 : 90,
+    cbD: o.cbD > 0 ? o.cbD : r1(cb[0]),
+    cbDepth: o.cbDepth > 0 ? o.cbDepth : r1(cb[1]),
+    insD: o.insD > 0 ? o.insD : r1(M.ins[0]),
+    insDepth: o.insDepth > 0 ? o.insDepth : r1(M.ins[1]),
     nutS: M.s + 0.3,
     nutDepth: o.nutDepth > 0 ? o.nutDepth : M.m + 0.3,
-    pilot: M.pilot,
+    pilot: M.id ? M.pilot : r1(0.83 * d),
+    bearing: { id: bearing[0], d: bearing[1], D: bearing[2], B: o.bearDepth > 0 ? o.bearDepth : bearing[3], clr: BEARING_FITS[o.bearFit] ?? 0.08 },
   };
 }
 
@@ -74,13 +154,13 @@ export function markerRadius(o) {
   switch (o.type) {
     case 'csk': return d.cskD / 2;
     case 'cbore': return d.cbD / 2;
-    case 'tapped': return threadSpec({ thread: o.thread }).D / 2;
+    case 'bearing': return d.bearing.D / 2;
     case 'insert': return d.insD / 2;
     case 'nut': return o.nutPos === 'face' ? d.nutS / Math.sqrt(3) : d.pass / 2;
     case 'self': return d.pilot / 2;
     case 'magnet': return o.magD / 2 + o.magClr;
     case 'slot': return (o.custom ? o.dia : d.pass) / 2;
-    default: return d.pass / 2;
+    default: return d.bore / 2;
   }
 }
 
@@ -125,26 +205,47 @@ export function holeCutter(o, thru) {
   switch (o.type) {
     case 'simple':
     default: {
+      if (d.threaded) {
+        parts.push(tapCutter(d.spec, -depth, 0, fitClearance(o.fit), {
+          coneTop: o.chamfer, coneBottom: o.through, extBottom: o.through ? 1 : 0, extTop: ext,
+        }));
+        break;
+      }
       const r = d.pass / 2;
       parts.push(bore(r, -depth, ext, td));
       if (o.chamfer) parts.push(entryChamfer(r, Math.min(0.6, r * 0.3)));
       break;
     }
     case 'csk': {
-      const r = d.pass / 2, R = d.cskD / 2;
-      parts.push(bore(r, -depth, ext, td), cone(R, 0, r, -(R - r)), bore(R, 0, ext));
+      const R = d.cskD / 2;
+      const r = d.threaded ? d.spec.D / 2 : d.pass / 2;
+      const h = (R - r) / Math.tan((d.cskAngle / 2) * DEG);
+      parts.push(cone(R, 0, r, -h), bore(R, 0, ext));
+      if (d.threaded) {
+        parts.push(tapCutter(d.spec, -depth, -Math.min(h, depth * 0.5), fitClearance(o.fit), {
+          coneTop: false, coneBottom: o.through, extBottom: o.through ? 1 : 0, extTop: 0.2,
+        }));
+      } else parts.push(bore(r, -depth, ext, td));
       break;
     }
     case 'cbore': {
-      const r = d.pass / 2;
-      parts.push(bore(r, -depth, ext, td), bore(d.cbD / 2, -d.cbDepth, ext));
+      parts.push(bore(d.cbD / 2, -d.cbDepth, ext));
+      if (d.threaded) {
+        if (depth > d.cbDepth + 0.2) {
+          parts.push(tapCutter(d.spec, -depth, -d.cbDepth, fitClearance(o.fit), {
+            coneTop: o.chamfer, coneBottom: o.through, extBottom: o.through ? 1 : 0, extTop: 0.2,
+          }));
+        }
+      } else parts.push(bore(d.pass / 2, -depth, ext, td));
       break;
     }
-    case 'tapped': {
-      const spec = threadSpec({ thread: o.thread, hand: o.hand });
-      parts.push(tapCutter(spec, -depth, 0, fitClearance(o.fit), {
-        coneTop: o.chamfer, coneBottom: o.through, extBottom: o.through ? 1 : 0, extTop: ext,
-      }));
+    case 'bearing': {
+      const b = d.bearing;
+      const R = b.D / 2 + b.clr;
+      parts.push(bore(R, -b.B, ext));
+      if (o.chamfer) parts.push(entryChamfer(R, 0.4));
+      // furo para o eixo: livre, sem encostar no anel de dentro
+      if (o.bearShaft) parts.push(bore(b.d / 2 + 0.75, -thru, ext));
       break;
     }
     case 'insert': {
@@ -263,8 +364,8 @@ export function throughDepth(base, points) {
 export function computeHoles(base, o, points) {
   const warnings = [];
   const thru = throughDepth(base, points);
-  if (o.type === 'tapped') {
-    const spec = threadSpec({ thread: o.thread });
+  if (o.threaded && THREADABLE.includes(o.type)) {
+    const spec = holeSpec(o);
     if (spec.D < 4.5) warnings.push('Roscas menores que M5 costumam não sair boas na impressão. Para M2–M4, prefira "Inserto" ou "Autoatarr.".');
     if (PROFILES[spec.profile] && spec.P < 0.6) warnings.push('Passo muito fino para a impressora: use camada de 0,12 mm ou menos e imprima o furo na vertical.');
   }

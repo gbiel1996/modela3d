@@ -93,6 +93,7 @@ export const HOLE_ART = {
   self: hole('<path d="M45 8h6v22l-3 4-3-4z" class="a-hole"/>'),
   magnet: hole('<rect x="29" y="8" width="38" height="9" class="a-hole"/><rect x="30.5" y="9.5" width="35" height="6" class="a-tool"/>'),
   slot: `<svg viewBox="0 0 96 40" aria-hidden="true"><rect x="8" y="5" width="80" height="30" rx="3" class="a-base"/><path d="M36 14h24a6 6 0 0 1 0 12H36a6 6 0 0 1 0-12z" class="a-hole"/></svg>`,
+  bearing: hole('<rect x="28" y="8" width="40" height="12" class="a-hole"/><rect x="43" y="20" width="10" height="16" class="a-hole"/><rect x="29.5" y="9.5" width="37" height="9" rx="1.5" class="a-tool"/><rect x="44.5" y="9.5" width="7" height="9" fill="#fff"/><circle cx="37" cy="14" r="2.2" fill="#fff"/><circle cx="59" cy="14" r="2.2" fill="#fff"/>'),
 };
 
 /** Desenhos (corte lateral) que explicam cada modo de união. */

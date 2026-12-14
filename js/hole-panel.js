@@ -2,17 +2,21 @@
 // posições clicando na peça e mostra o resultado na área 3D antes de aplicar.
 import { el, icon, fmt, numField, toast } from './dom.js';
 import {
-  HOLE_TYPES, HOLE_DEFAULTS, holeDims, computeHoles, markerRadius, snapNormal, faceName, magnetPauseZ,
+  HOLE_TYPES, HOLE_DEFAULTS, THREADABLE, CSK_TYPES, CB_TYPES, BEARING_OPTIONS,
+  holeDims, computeHoles, markerRadius, snapNormal, faceName, magnetPauseZ, migrateHoleOpts,
 } from './holes.js';
-import { METRIC_OPTIONS, FIT_OPTIONS, threadOptions, threadSpec, tapDrill, fitClearance } from './threads.js';
+import {
+  FIT_OPTIONS, PROFILE_OPTIONS, THREAD_STDS, threadSizeOptions, fixThreadStd, tapDrill, fitClearance,
+} from './threads.js';
 import { HOLE_ART } from './icons.js';
 import { worldBounds, centerMesh } from './kernel.js';
 import { makePart } from './doc.js';
 import { prefs } from './store.js';
 
-const CHAMFER_TYPES = ['simple', 'tapped', 'insert', 'self', 'slot'];
+const CHAMFER_TYPES = ['simple', 'cbore', 'insert', 'self', 'slot', 'bearing'];
 const TEARDROP_TYPES = ['simple', 'csk', 'cbore', 'insert', 'nut', 'self'];
-const OVERRIDES = ['cskD', 'cbD', 'cbDepth', 'insD', 'insDepth', 'nutDepth'];
+const SCREW_TYPES = ['simple', 'csk', 'cbore', 'insert', 'nut', 'self', 'slot'];
+const OVERRIDES = ['cskD', 'cbD', 'cbDepth', 'insD', 'insDepth', 'nutDepth', 'bearDepth'];
 
 export class HolePanel {
   constructor(app, host) {
@@ -32,7 +36,7 @@ export class HolePanel {
 
   open(part) {
     this.part = part;
-    const saved = prefs.get('holeOpts', {});
+    const saved = migrateHoleOpts(prefs.get('holeOpts', {}));
     this.o = { ...HOLE_DEFAULTS, ...saved };
     for (const k of OVERRIDES) this.o[k] = 0;
     this.points = [];
@@ -67,8 +71,12 @@ export class HolePanel {
   }
 
   set(patch, { rerender = true } = {}) {
+    const old = { ...this.o };
     Object.assign(this.o, patch);
-    if ('size' in patch || 'type' in patch) for (const k of OVERRIDES) this.o[k] = 0;
+    fixThreadStd(this.o, patch, old, 'size');
+    if ('size' in patch || 'type' in patch || 'std' in patch || 'cskType' in patch || 'cbType' in patch || 'bearing' in patch) {
+      for (const k of OVERRIDES) this.o[k] = 0;
+    }
     this.save();
     if (rerender) this.render();
     this.updateMarkers();
@@ -220,12 +228,14 @@ export class HolePanel {
       numField({
         key: 'hole.' + key, value: value ?? this.o[key], min: opts.min ?? 0.1, max: opts.max ?? 500, step: opts.step ?? 0.5,
         unit: opts.unit ?? 'mm', int: opts.int,
+        title: opts.title,
         onCommit: (v) => this.set({ [key]: v }, { rerender: !!opts.rerender }),
       })
     );
   }
 
   select(label, key, options, { wide = true, number = false } = {}) {
+    if (typeof options === 'function') options = options(this.o);
     const s = el('select', { dataset: { key: 'hole.' + key } },
       ...options.map((x) => (Array.isArray(x)
         ? el('option', { value: x[0] }, x[1])
@@ -233,6 +243,7 @@ export class HolePanel {
     );
     s.value = String(this.o[key]);
     s.addEventListener('change', () => this.set({ [key]: number ? +s.value : s.value }));
+    s.dataset.key = 'hole.' + key;
     return el('label', { class: 'field' + (wide ? ' wide' : '') }, el('span', {}, label), s);
   }
 
@@ -243,96 +254,133 @@ export class HolePanel {
     return el('label', { class: 'check', title }, input, el('span', {}, label));
   }
 
+  /** Botões lado a lado (segmentado). */
+  seg(label, key, options) {
+    const o = this.o;
+    return el('div', { class: 'field wide' }, el('span', {}, label),
+      el('div', { class: 'segmented' },
+        ...options.map(([v, l]) => el('button', {
+          class: o[key] === v ? 'on' : '', 'aria-pressed': String(o[key] === v), onclick: () => this.set({ [key]: v }),
+        }, l))
+      )
+    );
+  }
+
+  /** Parafuso: tipo de rosca + medida (e as medidas digitadas na rosca personalizada). */
+  screwRows(label = 'Parafuso') {
+    const o = this.o;
+    const threaded = o.threaded && THREADABLE.includes(o.type);
+    const allowDia = (o.type === 'simple' || o.type === 'slot') && !threaded;
+    const rows = [this.select(`${label}: tipo de rosca`, 'std', THREAD_STDS)];
+    if (o.std === 'custom') {
+      rows.push(el('div', { class: 'grid2 tight' },
+        this.num('Diâmetro', 'D', { step: 0.5, rerender: true }),
+        this.num('Passo', 'P', { step: 0.25, rerender: true })
+      ));
+      if (threaded) {
+        rows.push(el('div', { class: 'grid2 tight' },
+          this.select('Perfil do dente', 'profile', PROFILE_OPTIONS, { wide: false }),
+          this.num('Entradas', 'starts', { step: 1, min: 1, max: 8, int: true, unit: '' })
+        ));
+      }
+    } else {
+      const opts = [...threadSizeOptions(o.std), ...(allowDia ? [['dia', 'Outro diâmetro (furo liso)…']] : [])];
+      const sel = el('select', { dataset: { key: 'hole.size' } }, ...opts.map(([v, l]) => el('option', { value: v }, l)));
+      sel.value = o.custom && allowDia ? 'dia' : o.size;
+      sel.addEventListener('change', () => {
+        if (sel.value === 'dia') this.set({ custom: true });
+        else this.set({ custom: false, size: sel.value });
+      });
+      rows.push(el('label', { class: 'field wide' }, el('span', {}, 'Medida'), sel));
+    }
+    return rows;
+  }
+
+  /** Com ou sem rosca no furo (e as opções de cada um). */
+  threadRows(d) {
+    const o = this.o;
+    const rows = [this.seg('Rosca no furo', 'threaded', [[false, 'Sem rosca (o parafuso passa)'], [true, 'Com rosca']])];
+    if (o.threaded) {
+      const spec = d.spec;
+      rows.push(
+        el('p', { class: 'muted small' }, `Rosca ${spec.label}: Ø ${fmt(spec.D)} mm · passo ${fmt(spec.P, 3)} mm · furo da broca ≈ ${fmt(tapDrill(spec, fitClearance(o.fit)), 2)} mm`),
+        el('div', { class: 'grid2 tight' },
+          this.select('Folga para impressão', 'fit', FIT_OPTIONS, { wide: false }),
+          this.select('Sentido', 'hand', [['right', 'Direita'], ['left', 'Esquerda']], { wide: false })
+        )
+      );
+    } else {
+      rows.push(this.passRow(d));
+    }
+    return rows;
+  }
+
+  /** Furo liso: folga ISO 273 (ou o diâmetro digitado). */
+  passRow(d) {
+    const o = this.o;
+    if (o.custom && (o.type === 'simple' || o.type === 'slot')) return this.num('Diâmetro do furo', 'dia', { step: 0.1, wide: true });
+    return this.select(`Folga do furo (Ø ${fmt(d.pass)} mm)`, 'fitClass', [[0, 'Justa'], [1, 'Normal'], [2, 'Folgada']], { number: true });
+  }
+
   renderSpecs() {
     const o = this.o;
     const d = holeDims(o);
     const rows = [];
-    const sizeOpts = [...METRIC_OPTIONS, ['custom', 'Outro diâmetro…']];
-    const sizeRow = (label = 'Parafuso') => {
-      const s = el('select', { dataset: { key: 'hole.size' } }, ...sizeOpts.map(([v, l]) => el('option', { value: v }, l)));
-      s.value = o.custom ? 'custom' : o.size;
-      s.addEventListener('change', () => {
-        if (s.value === 'custom') this.set({ custom: true });
-        else this.set({ custom: false, size: s.value });
-      });
-      return el('label', { class: 'field wide' }, el('span', {}, label), s);
-    };
-    const passRow = () => (o.custom
-      ? this.num('Diâmetro do furo', 'dia', { step: 0.1, wide: true })
-      : this.select(`Folga do furo (Ø ${fmt(d.pass)} mm)`, 'fitClass', [[0, 'Justa'], [1, 'Normal'], [2, 'Folgada']], { number: true }));
-    const depthRows = (label = 'Profundidade') => {
-      const seg = el('div', { class: 'segmented' },
-        ...[[true, 'Passante'], [false, 'Cego (com fundo)']].map(([v, l]) =>
-          el('button', { class: o.through === v ? 'on' : '', 'aria-pressed': String(o.through === v), onclick: () => this.set({ through: v }) }, l))
-      );
-      return [
-        el('div', { class: 'field wide' }, el('span', {}, label), seg),
-        o.through ? null : this.num('Profundidade do furo', 'depth', { wide: true, step: 1 }),
-      ];
-    };
+    const depthRows = (label = 'Profundidade') => [
+      this.seg(label, 'through', [[true, 'Passante'], [false, 'Cego (com fundo)']]),
+      o.through ? null : this.num('Profundidade do furo', 'depth', { wide: true, step: 1 }),
+    ];
 
     switch (o.type) {
       case 'simple':
-        rows.push(sizeRow('Medida (parafuso ou pino)'), passRow(), ...depthRows());
+        rows.push(...this.screwRows('Parafuso ou rosca'), ...this.threadRows(d), ...depthRows());
         break;
       case 'csk':
-        rows.push(sizeRow(), passRow(), this.num('Ø do escareado', 'cskD', { wide: true, step: 0.2 }, d.cskD), ...depthRows());
+        rows.push(
+          this.select('Tipo de parafuso', 'cskType', CSK_TYPES),
+          ...this.screwRows(),
+          ...this.threadRows(d),
+          this.num(`Ø do escareado (${d.cskAngle}°)`, 'cskD', { wide: true, step: 0.2 }, d.cskD),
+          ...depthRows()
+        );
         break;
       case 'cbore':
-        rows.push(sizeRow(), passRow(),
+        rows.push(
+          this.select('Tipo de parafuso', 'cbType', CB_TYPES),
+          ...this.screwRows(),
+          ...this.threadRows(d),
           el('div', { class: 'grid2 tight' },
             this.num('Ø do rebaixo', 'cbD', { step: 0.2 }, d.cbD),
             this.num('Fundo do rebaixo', 'cbDepth', { step: 0.2 }, d.cbDepth)
           ),
-          ...depthRows());
-        break;
-      case 'tapped': {
-        const spec = threadSpec({ thread: o.thread });
-        rows.push(
-          this.select('Rosca', 'thread', threadOptions(false)),
-          el('p', { class: 'muted small' }, `Ø ${fmt(spec.D)} mm · passo ${fmt(spec.P, 3)} mm · furo da broca ≈ ${fmt(tapDrill(spec, fitClearance(o.fit)), 2)} mm`),
-          this.select('Folga para impressão', 'fit', FIT_OPTIONS),
-          this.select('Sentido da rosca', 'hand', [['right', 'Direita (normal)'], ['left', 'Esquerda']]),
           ...depthRows()
         );
         break;
-      }
       case 'insert':
-        rows.push(sizeRow('Inserto para parafuso'),
+        rows.push(...this.screwRows('Inserto para parafuso'),
           el('div', { class: 'grid2 tight' },
             this.num('Ø do furo', 'insD', { step: 0.1 }, d.insD),
             this.num('Profundidade', 'insDepth', { step: 0.5 }, d.insDepth)
           ),
           el('p', { class: 'muted small' }, 'Medidas de insertos comuns (tipo Ruthex/CNC Kitchen). Confira na embalagem do seu inserto.'),
-          el('div', { class: 'field wide' }, el('span', {}, 'Profundidade'),
-            el('div', { class: 'segmented' },
-              ...[[false, 'Do inserto'], [true, 'Passante']].map(([v, l]) =>
-                el('button', { class: o.through === v ? 'on' : '', onclick: () => this.set({ through: v }) }, l))
-            )
-          ));
+          this.seg('Profundidade', 'through', [[false, 'Do inserto'], [true, 'Passante']]));
         break;
       case 'nut':
-        rows.push(sizeRow(), passRow(),
-          el('div', { class: 'field wide' }, el('span', {}, 'Como a porca entra'),
-            el('div', { class: 'segmented' },
-              ...[['face', 'Por cima (na face)'], ['side', 'Pelo lado (rasgo)']].map(([v, l]) =>
-                el('button', { class: o.nutPos === v ? 'on' : '', onclick: () => this.set({ nutPos: v }) }, l))
-            )
-          ));
+        rows.push(...this.screwRows(),
+          this.select(`Folga do furo do parafuso (Ø ${fmt(d.pass)} mm)`, 'fitClass', [[0, 'Justa'], [1, 'Normal'], [2, 'Folgada']], { number: true }),
+          this.seg('Como a porca entra', 'nutPos', [['face', 'Por cima (na face)'], ['side', 'Pelo lado (rasgo)']]));
         if (o.nutPos === 'side') {
-          rows.push(
-            el('div', { class: 'grid2 tight' },
-              this.num('Da face até a porca', 'nutAt', { step: 0.5 }),
-              this.select('Saída do rasgo', 'nutAngle', [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']], { wide: false, number: true })
-            )
-          );
+          rows.push(el('div', { class: 'grid2 tight' },
+            this.num('Da face até a porca', 'nutAt', { step: 0.5 }),
+            this.select('Saída do rasgo', 'nutAngle', [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']], { wide: false, number: true })
+          ));
         } else {
           rows.push(this.num('Fundo do encaixe', 'nutDepth', { wide: true, step: 0.2 }, d.nutDepth));
         }
-        rows.push(el('p', { class: 'muted small' }, `Porca ${o.size.replace('.', ',')}: chave ${fmt(d.M.s)} mm (encaixe com ${fmt(d.nutS)} mm).`), ...depthRows('Furo do parafuso'));
+        rows.push(el('p', { class: 'muted small' }, `Porca ${d.spec.label}: chave ${fmt(d.M.s, 1)} mm (encaixe com ${fmt(d.nutS, 1)} mm).`), ...depthRows('Furo do parafuso'));
         break;
       case 'self':
-        rows.push(sizeRow('Parafuso'), el('p', { class: 'muted small' }, `Furo-guia de ${fmt(d.pilot)} mm. Parafusos para plástico (tipo PT) seguram melhor.`), ...depthRows());
+        rows.push(...this.screwRows(), el('p', { class: 'muted small' }, `Furo-guia de ${fmt(d.pilot)} mm. Parafusos para plástico (tipo PT) seguram melhor.`), ...depthRows());
         break;
       case 'magnet':
         rows.push(
@@ -353,16 +401,27 @@ export class HolePanel {
         );
         break;
       case 'slot':
-        rows.push(sizeRow(), passRow(),
+        rows.push(...this.screwRows(), this.passRow(d),
           el('div', { class: 'grid2 tight' },
             this.num('Comprimento', 'slotLen', { step: 1, min: 0 }),
             this.num('Ângulo', 'slotAngle', { step: 15, unit: '°', min: -360, max: 360 })
           ),
           ...depthRows());
         break;
+      case 'bearing': {
+        const b = d.bearing;
+        rows.push(
+          this.select('Rolamento', 'bearing', BEARING_OPTIONS),
+          this.select('Encaixe', 'bearFit', [['press', 'Apertado (prensado)'], ['normal', 'Normal'], ['loose', 'Folgado (entra com a mão)']]),
+          el('p', { class: 'muted small' }, `Encaixe Ø ${fmt(b.D + 2 * b.clr, 2)} mm × ${fmt(b.B)} mm de fundo.`),
+          this.num('Fundo do encaixe', 'bearDepth', { wide: true, step: 0.5 }, b.B),
+          this.seg('Furo para o eixo', 'bearShaft', [[true, `Passante (Ø ${fmt(b.d + 1.5)} mm)`], [false, 'Sem furo']])
+        );
+        break;
+      }
     }
-    if (CHAMFER_TYPES.includes(o.type)) rows.push(this.check('Chanfro na entrada (encaixa mais fácil)', 'chamfer'));
-    if (TEARDROP_TYPES.includes(o.type)) {
+    if (CHAMFER_TYPES.includes(o.type) || (o.type === 'simple' && o.threaded)) rows.push(this.check('Chanfro na entrada (encaixa mais fácil)', 'chamfer'));
+    if (TEARDROP_TYPES.includes(o.type) && !(o.threaded && THREADABLE.includes(o.type))) {
       rows.push(this.check('Formato gota (furo deitado imprime sem suporte)', 'teardrop', 'Para furos na lateral da peça: a ponta da gota fica para cima'));
     }
     return el('section', { class: 'prop-section' }, el('h3', {}, 'Medidas'), ...rows.filter(Boolean));
@@ -456,7 +515,9 @@ export class HolePanel {
     const type = HOLE_TYPES.find((t) => t.id === o.type);
     const n = this.points.length;
     this.resultBox.innerHTML = '';
-    this.resultBox.append(el('p', {}, `${n} ${n > 1 ? 'furos' : 'furo'} do tipo "${type.label}": ${n > 1 ? 'tiram' : 'tira'} ${fmt(res.removed / 1000, 2)} cm³ da peça.`));
+    const d = holeDims(o);
+    const what = d.threaded ? ` com rosca ${d.spec.label}` : '';
+    this.resultBox.append(el('p', {}, `${n} ${n > 1 ? 'furos' : 'furo'} do tipo "${type.label}"${what}: ${n > 1 ? 'tiram' : 'tira'} ${fmt(res.removed / 1000, 2)} cm³ da peça.`));
     if (o.type === 'magnet' && o.hidden) {
       const zs = this.points.map((pt) => magnetPauseZ(o, pt)).filter((z) => z != null);
       if (zs.length) {
